@@ -34,7 +34,8 @@ type Grid = {
   group: { id: string; name: string };
   day: string;
   layout: {
-    pools: { id: string; name: string; active: boolean }[];
+    /** `adhoc`: a pool of "+ Alkalmi medence" (src/lib/adhoc.ts), on this day only, after the members */
+    pools: { id: string; name: string; active: boolean; adhoc?: true }[];
     parameters: { id: string; name: string; decimals: number; unit: { symbol: string }; dilution: boolean; conversion?: ReadingConversion | null; pools?: string[] | null }[];
   };
   /** the pool ticks this group offers (Lili 2026-10-29, item 8): empty for the weekly groups */
@@ -44,6 +45,8 @@ type Grid = {
   rounds: { id: string; seq: number }[];
   selectedRound: { id: string; seq: number } | null;
   cells: Record<string, CellView>;
+  /** the pools in use that day and not on the table: the "+ Alkalmi medence" list */
+  adhocChoices: { id: string; name: string }[];
   /** "poolId:parameterId" -> the range valid now in that pool (its own, else the common one) */
   currentRanges: Record<string, RangeView | null>;
 };
@@ -154,6 +157,10 @@ export function MeasurementGrid({
     return () => ro.disconnect();
   }, []);
   const [activePool, setActivePool] = useState<string>(initial.layout.pools.find((p) => p.active)?.id ?? "");
+  // THE AD-HOC ROWS (Lili 2026-11-28, src/lib/adhoc.ts): a pool picked under the table gets a row here until its first value is
+  // saved; from then on the server's grid has it (its measurements make it the day's ad-hoc pool), so nothing else is stored
+  const [addedAdhoc, setAddedAdhoc] = useState<{ id: string; name: string }[]>([]);
+  const [picking, setPicking] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [metaDrafts, setMetaDrafts] = useState<Record<string, Meta>>({});
   const [cellState, setCellState] = useState<Record<string, CellState>>({});
@@ -170,6 +177,17 @@ export function MeasurementGrid({
   // and an RO/SW picked in quick succession must not race into two creations of the same cell.
   const gridRef = useRef(grid);
   gridRef.current = grid;
+  // the rows: the server's (the members, then the day's ad-hoc pools), then the ad-hoc pools picked here and not saved yet
+  const pools = useMemo(
+    () => [
+      ...grid.layout.pools,
+      ...addedAdhoc.filter((a) => !grid.layout.pools.some((p) => p.id === a.id)).map((a) => ({ ...a, active: true, adhoc: true as const })),
+    ],
+    [grid.layout.pools, addedAdhoc],
+  );
+  const adhocRef = useRef(new Set<string>());
+  adhocRef.current = new Set(pools.filter((p) => p.adhoc).map((p) => p.id));
+  const adhocChoices = (grid.adhocChoices ?? []).filter((c) => !pools.some((p) => p.id === c.id));
   // the weekly dilution and RO/SW fields belong to the nitrate and the phosphate only
   const dilutable = useCallback(
     (parameterId: string) => weekly && gridRef.current.layout.parameters.some((p) => p.id === parameterId && p.dilution),
@@ -402,6 +420,7 @@ export function MeasurementGrid({
           poolId,
           parameterId,
           measuredAtLocal: timeLocal,
+          ...(adhocRef.current.has(poolId) ? { adhoc: true } : {}),
         },
       };
     },
@@ -581,6 +600,19 @@ export function MeasurementGrid({
     await refresh();
   }, [conflict, refresh]);
 
+  const dropAdhoc = useCallback(
+    (poolId: string) => {
+      const mine = (k: string) => k.startsWith(`${poolId}:`);
+      if ([...Object.keys(draftsRef.current), ...Object.keys(metaRef.current)].some(mine) && !window.confirm(tr("Elveted az alkalmi sort a beírt értékekkel együtt?"))) return;
+      const without = <T,>(d: Record<string, T>) => Object.fromEntries(Object.entries(d).filter(([k]) => !mine(k)));
+      setDrafts(without);
+      setMetaDrafts(without);
+      setRawDrafts(without);
+      setAddedAdhoc((a) => a.filter((p) => p.id !== poolId));
+    },
+    [tr],
+  );
+
   // the warning follows what the cells show: a typed, not yet saved value too (it is useful at the moment of typing)
   const anyOut = useMemo(
     () =>
@@ -592,7 +624,8 @@ export function MeasurementGrid({
   const unsaved = new Set([...Object.keys(drafts), ...Object.keys(metaDrafts)]).size;
   // every field of the active pools has a value, typed or saved: the form is "filled" for the save reminder
   const complete = formComplete(
-    grid.layout.pools.filter((p) => p.active).flatMap((p) => grid.layout.parameters.filter((x) => !x.pools || x.pools.includes(p.id)).map((x) => `${p.id}:${x.id}`)),
+    // an ad-hoc row is not part of the table's daily round: a few of its values are enough
+    grid.layout.pools.filter((p) => p.active && !p.adhoc).flatMap((p) => grid.layout.parameters.filter((x) => !x.pools || x.pools.includes(p.id)).map((x) => `${p.id}:${x.id}`)),
     (k) => drafts[k] ?? grid.cells[k]?.value,
   );
   useEffect(() => {
@@ -723,16 +756,38 @@ export function MeasurementGrid({
               </tr>
             </thead>
             <tbody>
-              {grid.layout.pools.map((pool) => {
+              {pools.map((pool) => {
                 // an inactive pool (a renovation) is here only on a day it was measured: shown, not written
                 const active = pool.id === activePool && !readOnly && pool.active;
                 return (
-                  <tr key={pool.id} className={active ? "active-row" : pool.active ? undefined : "pool-off"} data-testid={`row-${pool.name}`}>
+                  <tr
+                    key={pool.id}
+                    className={`${active ? "active-row" : pool.active ? "" : "pool-off"}${pool.adhoc ? " adhoc-row" : ""}` || undefined}
+                    data-testid={`row-${pool.name}`}
+                  >
                     <td className="pool-cell">
                       <button type="button" onClick={() => pool.active && setActivePool(pool.id)} aria-pressed={active} disabled={!pool.active}>
                         {pool.name}
                         {!pool.active && <span className="hint"> ({tr("inaktív")})</span>}
+                        {pool.adhoc && (
+                          <span className="hint" data-testid={`adhoc-${pool.name}`}>
+                            {" "}
+                            ({tr("alkalmi")})
+                          </span>
+                        )}
                       </button>
+                      {pool.adhoc && !grid.layout.pools.some((p) => p.id === pool.id) && (
+                        // a row picked here and not saved yet can be taken back; a saved one goes as its values do (emptied, saved)
+                        <button
+                          type="button"
+                          className="btn btn-soft adhoc-drop"
+                          onClick={() => dropAdhoc(pool.id)}
+                          aria-label={tr("{pool}: alkalmi sor elvetése", { pool: pool.name })}
+                          data-testid={`adhoc-drop-${pool.name}`}
+                        >
+                          {tr("Mégse")}
+                        </button>
+                      )}
                       {(grid.tickKinds[pool.id] ?? []).length > 0 && (
                         <div className="pool-ticks">
                           {(() => {
@@ -786,7 +841,8 @@ export function MeasurementGrid({
                           : cell?.reference === "LOW" || cell?.reference === "HIGH";
                       const range = cell?.range ?? grid.currentRanges[key];
                       // point 9 (Lili 2026-11-01): a measurement started in some pools only; in the others its column is a dash
-                      if (param.pools && !param.pools.includes(pool.id) && !cell) {
+                      // (an ad-hoc row has every column: the pool was picked, not the parameters)
+                      if (!pool.adhoc && param.pools && !param.pools.includes(pool.id) && !cell) {
                         return (
                           <td key={param.id} className="cell-na" data-label={`${tr(param.name)}${param.unit.symbol !== param.name ? ` · ${param.unit.symbol}` : ""}`}>
                             <div className="cell-value empty" data-testid={`na-${pool.name}-${param.name}`} title={tr("Ebben a medencében ezt nem mérik")}>
@@ -904,6 +960,45 @@ export function MeasurementGrid({
             </tbody>
           </table>
         </div>
+        {/* Lili 2026-11-28: "+ Alkalmi medence" under the table, daily and weekly; the row is for this day only */}
+        {!readOnly && adhocChoices.length > 0 && (
+          <div className="toolbar adhoc-add" data-testid="adhoc-add">
+            {picking ? (
+              <>
+                <label className="field">
+                  {tr("Alkalmi medence")}
+                  <select
+                    className="input"
+                    autoFocus
+                    defaultValue=""
+                    onChange={(e) => {
+                      const choice = adhocChoices.find((c) => c.id === e.target.value);
+                      if (!choice) return;
+                      setAddedAdhoc((a) => [...a, choice]);
+                      setActivePool(choice.id);
+                      setPicking(false);
+                    }}
+                    data-testid="adhoc-pick"
+                  >
+                    <option value="">{tr("Válassz medencét")}</option>
+                    {adhocChoices.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button className="btn btn-soft" type="button" onClick={() => setPicking(false)}>
+                  {tr("Mégse")}
+                </button>
+              </>
+            ) : (
+              <button className="btn btn-soft" type="button" onClick={() => setPicking(true)} data-testid="adhoc-open">
+                + {tr("Alkalmi medence")}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {conflict && (

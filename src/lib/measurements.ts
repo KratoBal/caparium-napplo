@@ -10,6 +10,7 @@ import { compareDecimal, parseDecimalInput, canonicalDecimal, multiplyDecimal } 
 import { AppError, isUniqueViolation } from "./errors";
 import { valueFromReading } from "./conversion";
 import { ensureJournalDayForEntry, entryToday, getSetting, groupLayout, moduleLevel, referenceAt } from "./master";
+import { poolIsOn } from "./pool-periods";
 import { requireReason } from "./reasons";
 import { canCreate, canModify, effectiveNow, type Decision, type Role } from "./permissions";
 import { businessDayOf, dateToDay, dayToDate, resolveLocalDateTime } from "./time";
@@ -39,6 +40,8 @@ export const createSchema = z.object({
   poolId: z.uuid(),
   parameterId: z.uuid(),
   value: z.string().min(1).max(32),
+  /** a row of the "+ Alkalmi medence" button (src/lib/adhoc.ts): the pool may be no member of the group that day */
+  adhoc: z.boolean().optional(),
   ...optionalFields,
 });
 
@@ -282,6 +285,12 @@ async function findOrCreateRound(
   return round;
 }
 
+/** An ad-hoc pool of the day (src/lib/adhoc.ts): any pool, in use on the day by its periods, or no row at all if it does not exist. */
+async function adhocPool(tx: Tx, poolId: string, day: string): Promise<{ id: string; active: boolean } | undefined> {
+  const pool = await tx.pool.findUnique({ where: { id: poolId }, select: { id: true } });
+  return pool ? { id: pool.id, active: await poolIsOn(tx, pool.id, day) } : undefined;
+}
+
 /**
  * The "Mérést végezte" of a measurement: an aquarist or an admin; an active one for today, an inactive one (a former colleague)
  * too for an earlier day, as old measurements are keyed in back to 2018 (acrobot 40205, C9).
@@ -348,7 +357,10 @@ export async function createMeasurement(actor: Actor, input: CreateInput, server
       // or changing its unit (FOR UPDATE, src/lib/measurement-types.ts) waits, and then sees this value (VALUES_AFTER)
       await tx.$queryRaw`SELECT id FROM "parameter" WHERE id = ${input.parameterId}::uuid FOR SHARE`;
       const layout = await groupLayout(tx, group.id, measuredAt);
-      const pool = layout.pools.find((p) => p.id === input.poolId);
+      const member = layout.pools.find((p) => p.id === input.poolId);
+      // an ad-hoc pool (src/lib/adhoc.ts) only when the row asks for it: a member's save from a stale page, its membership
+      // ended since, is still refused, not turned silently into an ad-hoc measurement
+      const pool = member ?? (input.adhoc ? await adhocPool(tx, input.poolId, day) : undefined);
       const param = layout.parameters.find((p) => p.id === input.parameterId);
       if (!pool || !param) {
         throw new AppError(422, "NOT_IN_GROUP", "Ez a medence vagy paraméter ezen a napon nem tartozik a csoporthoz.");
@@ -357,7 +369,8 @@ export async function createMeasurement(actor: Actor, input: CreateInput, server
       // point 16: not in use on the measurement's day (a renovation, or before it was taken into use), by its periods
       if (!pool.active) throw new AppError(422, "POOL_INACTIVE", "Ezen a napon a medence nincs használatban (például felújítás), új mérés nem rögzíthető rá.");
       // point 9: a measurement started in some pools only; the others have no field for it
-      if (param.pools && !param.pools.includes(pool.id)) throw new AppError(422, "NOT_MEASURED_HERE", `A(z) ${param.name} mérést ebben a medencében nem végzik.`);
+      // (an ad-hoc pool gets every column of the table: Lili chose the pool, not the parameters)
+      if (member && param.pools && !param.pools.includes(pool.id)) throw new AppError(422, "NOT_MEASURED_HERE", `A(z) ${param.name} mérést ebben a medencében nem végzik.`);
       const converted = input.rawReading ? await valueFromReading(tx, param.id, measuredAt, input.rawReading) : null;
       if (converted) value = converted.value;
       else refuseDirectValue(param);
@@ -496,7 +509,8 @@ export async function updateMeasurement(
       await tx.$queryRaw`SELECT id FROM "parameter" WHERE id = ${cur.parameterId}::uuid FOR SHARE`;
       const layout = await groupLayout(tx, cur.round.groupId, measuredAt);
       const param = layout.parameters.find((p) => p.id === cur.parameterId);
-      if (!layout.pools.some((p) => p.id === cur.poolId) || !param) {
+      // a pool that is no member at the measurement time is an ad-hoc pool's (src/lib/adhoc.ts): corrected like any other
+      if (!param) {
         throw new AppError(422, "NOT_IN_GROUP", "Ezen a napon ez a medence vagy paraméter nem tartozik a csoporthoz.");
       }
       // a reading is converted again; a value typed directly drops the reading the old value came from

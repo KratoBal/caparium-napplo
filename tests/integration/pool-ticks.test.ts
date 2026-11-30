@@ -4,7 +4,7 @@
 import ExcelJS from "exceljs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { AppError } from "@/lib/errors";
-import { buildWaterWorkbook } from "@/lib/exports/excel";
+import { ADHOC_HEADER, buildWaterWorkbook } from "@/lib/exports/excel";
 import { createMeasurement } from "@/lib/measurements";
 import { setPoolTick, ticksOfDay } from "@/lib/pool-ticks";
 import { getGrid } from "@/lib/queries";
@@ -83,7 +83,7 @@ describe("the pool ticks", () => {
     for (const name of ["Vízmérés teljes", "Nagymedence", "Kismedence"]) {
       const ws = wb.getWorksheet(name)!;
       // Lili 2026-11-01 23:30-23:32 UTC: "Rátöltés" first, the Nagymedence's sand filters HSZ1-HSZ3
-      expect((ws.getRow(1).values as unknown[]).slice(12), name).toEqual(["Rátöltés", "Visszamosás", "HSZ1", "HSZ2", "HSZ3", "Vízcsere"]);
+      expect((ws.getRow(1).values as unknown[]).slice(12), name).toEqual(["Rátöltés", "Visszamosás", "HSZ1", "HSZ2", "HSZ3", "Vízcsere", ADHOC_HEADER]);
     }
     for (const name of ["Vízmérés teljes", "Nagymedence"]) {
       const ws = wb.getWorksheet(name)!;

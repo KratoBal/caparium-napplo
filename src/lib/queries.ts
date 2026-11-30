@@ -5,6 +5,7 @@ import { prisma } from "./db";
 import { canonicalDecimal } from "./decimal";
 import { takesDilution } from "./dilution";
 import { groupLayout, monogramResolver, pickValid } from "./master";
+import { poolsOn } from "./pool-periods";
 import { tickKindsOf, ticksOfDay } from "./pool-ticks";
 import { evaluateReference, type ReferenceStatus } from "./reference";
 import { businessDayOf, dateToDay, dayToDate, localDateTimeOf, localTimeOf } from "./time";
@@ -106,7 +107,21 @@ export async function getGrid(groupId: string, day: string, roundSeq?: number) {
   // the users' pages, its past stays in the earlier days and the exports)
   const measuredPools = new Set(all.map((m) => m.poolId));
   const isToday = day === businessDayOf(new Date());
+  const members = new Set(layout.pools.map((p) => p.id));
   layout.pools = layout.pools.filter((p) => p.active || (!isToday && measuredPools.has(p.id)));
+  // THE AD-HOC POOLS (src/lib/adhoc.ts): a pool measured on this table this day that is no member gets its row after the
+  // members, marked; the pools in use that day and not on the table are offered by "+ Alkalmi medence"
+  const inUse = await poolsOn(prisma, day);
+  const others = await prisma.pool.findMany({
+    where: { id: { notIn: [...members] }, OR: [{ id: { in: [...measuredPools] } }, { id: { in: [...inUse] } }] },
+    include: { names: true },
+    orderBy: [{ sortOrder: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }, { code: "asc" }],
+  });
+  const poolName = (p: (typeof others)[number]) => pickValid(p.names, at)?.displayName ?? p.code;
+  const adhocPools = others
+    .filter((p) => measuredPools.has(p.id))
+    .map((p) => ({ id: p.id, name: poolName(p), active: inUse.has(p.id), adhoc: true as const }));
+  const adhocChoices = others.filter((p) => !measuredPools.has(p.id) && inUse.has(p.id)).map((p) => ({ id: p.id, name: poolName(p) }));
 
   const cells: Record<string, CellView> = {};
   const daily: Record<string, CellView> = {};
@@ -127,7 +142,7 @@ export async function getGrid(groupId: string, day: string, roundSeq?: number) {
     include: { unit: true },
   });
   const currentRanges: Record<string, RangeView | null> = {};
-  for (const pool of layout.pools) {
+  for (const pool of [...layout.pools, ...adhocPools, ...adhocChoices]) {
     for (const p of layout.parameters) {
       const own = ranges.find((r) => r.parameterId === p.id && r.poolId === pool.id);
       currentRanges[`${pool.id}:${p.id}`] = rangeView(own ?? ranges.find((r) => r.parameterId === p.id && r.poolId === null) ?? null);
@@ -142,7 +157,8 @@ export async function getGrid(groupId: string, day: string, roundSeq?: number) {
       (await prisma.pool.findMany({ where: { id: { in: layout.pools.map((p) => p.id) } }, select: { id: true, code: true } })).map((p) => [p.id, tickKindsOf(group.code, p.code)]),
     ),
     ticks: await ticksOfDay(day),
-    layout,
+    layout: { ...layout, pools: [...layout.pools, ...adhocPools] },
+    adhocChoices,
     rounds: rounds.map((r) => ({ id: r.id, seq: r.seq })),
     selectedRound: selected ? { id: selected.id, seq: selected.seq } : null,
     cells,

@@ -6,6 +6,7 @@
 // exports its old state.
 
 import ExcelJS from "exceljs";
+import { adhocIds } from "../adhoc";
 import { prisma } from "../db";
 import { canonicalDecimal } from "../decimal";
 import { nameAt, pickValid } from "../master";
@@ -21,6 +22,9 @@ export const EXTRA_HEADER = ["Hígítás", "RO/SW", "Hígítás előtti érték"
 // was ticked. A plain Excel fact, not part of the ZIMS export. On the FIRST row of the pool and the day, once. Lili
 // 2026-11-01 23:30-23:32 UTC: "Rátöltés" first, and the Nagymedence's three sand filters as HSZ1-HSZ3 (src/lib/pool-ticks.ts).
 export const TICK_HEADER = TICK_COLUMNS.map((c) => c.header);
+// Lili 2026-11-28 (msg 1576161113614057503): an ad-hoc pool's measurement (src/lib/adhoc.ts) is on its day like any other,
+// marked "igen" in this last column (as the trainee's), so it is not taken for a member of the daily or weekly table
+export const ADHOC_HEADER = "Alkalmi";
 export const SUMMARY_SHEET = "Vízmérés teljes";
 
 const RED = "FFDF5B5B";
@@ -67,9 +71,11 @@ export async function buildWaterWorkbook(f: ExcelFilter): Promise<{ buffer: Buff
       pool: { include: { names: true } },
       parameter: { include: { names: true } },
       referenceRange: { include: { unit: true } },
+      round: { select: { groupId: true } },
     },
     orderBy: [{ measuredAt: "asc" }, { parameter: { sortOrder: "asc" } }, { createdAt: "asc" }],
   });
+  const adhoc = await adhocIds(rows);
   const people = await prisma.userMonogram.findMany({ where: { userId: { in: [...new Set(rows.map((r) => r.responsibleUserId))] } } });
   // a measurement recorded back in time, before the worker's first monogram began (point 1: the "?" rows were the old
   // measurements a worker loaded, dated before their account; prisma/zims-name-backfill.mjs fixed the same gap for the ZIMS
@@ -89,12 +95,12 @@ export async function buildWaterWorkbook(f: ExcelFilter): Promise<{ buffer: Buff
   for (const [poolId, name] of [...poolNames].sort((a, b) => a[1].localeCompare(b[1], "hu"))) {
     perPool.set(poolId, wb.addWorksheet(sheetName(name, taken)));
   }
-  const header = [...TEMPLATE_HEADER, ...EXTRA_HEADER, ...TICK_HEADER];
+  const header = [...TEMPLATE_HEADER, ...EXTRA_HEADER, ...TICK_HEADER, ADHOC_HEADER];
   for (const ws of [summary, ...perPool.values()]) {
     const head = ws.addRow(header);
     head.font = { bold: true };
     head.eachCell((c) => (c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: WATER_HEAD_FILL } }));
-    ws.columns = [12, 8, 16, 16, 10, 13, 15, 11, 9, 8, 14, 10, 12, 7, 7, 7, 10].map((width) => ({ width }));
+    ws.columns = [12, 8, 16, 16, 10, 13, 15, 11, 9, 8, 14, 10, 12, 7, 7, 7, 10, 9].map((width) => ({ width }));
     ws.views = [{ state: "frozen", ySplit: 1 }];
   }
   const ticked = await prisma.poolTick.findMany({
@@ -136,6 +142,7 @@ export async function buildWaterWorkbook(f: ExcelFilter): Promise<{ buffer: Buff
         tickShown.add(key);
         return "volt";
       }),
+      adhoc.has(m.id) ? "igen" : "",
     ];
     const band = waterWeekFill(f.from, dateToDay(m.businessDay));
     for (const ws of [summary, perPool.get(m.poolId)!]) {
