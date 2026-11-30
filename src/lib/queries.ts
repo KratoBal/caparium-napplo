@@ -110,7 +110,10 @@ export async function getGrid(groupId: string, day: string, roundSeq?: number) {
   const members = new Set(layout.pools.map((p) => p.id));
   layout.pools = layout.pools.filter((p) => p.active || (!isToday && measuredPools.has(p.id)));
   // THE AD-HOC POOLS (src/lib/adhoc.ts): a pool measured on this table this day that is no member gets its row after the
-  // members, marked; the pools in use that day and not on the table are offered by "+ Alkalmi medence"
+  // members, marked; the pools in use that day and not on the table are offered by "+ Alkalmi medence". The grid decides by the
+  // membership at the day's noon, the save, the Excel and the ZIMS by the measurement time (adhoc.ts memberAt): the two agree
+  // because the app writes a membership's start at a day's start (admin.ts createPool, pool-periods.ts); a change that cuts
+  // one inside a day must bring them together (barracuda on #283)
   const inUse = await poolsOn(prisma, day);
   const others = await prisma.pool.findMany({
     where: { id: { notIn: [...members] }, OR: [{ id: { in: [...measuredPools] } }, { id: { in: [...inUse] } }] },

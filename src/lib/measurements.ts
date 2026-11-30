@@ -4,6 +4,7 @@
 
 import type { DiluentWater, Measurement, RecordStatus } from "@prisma/client";
 import { z } from "zod";
+import { membershipSpans, memberAt } from "./adhoc";
 import { diffFields, writeAudit } from "./audit";
 import { prisma, type Tx } from "./db";
 import { compareDecimal, parseDecimalInput, canonicalDecimal, multiplyDecimal } from "./decimal";
@@ -509,8 +510,11 @@ export async function updateMeasurement(
       await tx.$queryRaw`SELECT id FROM "parameter" WHERE id = ${cur.parameterId}::uuid FOR SHARE`;
       const layout = await groupLayout(tx, cur.round.groupId, measuredAt);
       const param = layout.parameters.find((p) => p.id === cur.parameterId);
-      // a pool that is no member at the measurement time is an ad-hoc pool's (src/lib/adhoc.ts): corrected like any other
-      if (!param) {
+      // an ad-hoc measurement (src/lib/adhoc.ts: its pool no member at its time) is corrected like any other; a member's stays
+      // a member's: moved to a time its pool is no member, it is refused, not turned silently into an ad-hoc one (out of the
+      // ZIMS and its "not submitted" list; barracuda on #283)
+      const wasMember = memberAt(await membershipSpans(tx, [cur.poolId]), cur.round.groupId, cur.poolId, cur.measuredAt);
+      if (!param || (wasMember && !layout.pools.some((p) => p.id === cur.poolId))) {
         throw new AppError(422, "NOT_IN_GROUP", "Ezen a napon ez a medence vagy paraméter nem tartozik a csoporthoz.");
       }
       // a reading is converted again; a value typed directly drops the reading the old value came from

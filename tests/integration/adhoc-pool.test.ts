@@ -77,6 +77,23 @@ describe("an ad-hoc pool on the daily and the weekly table", () => {
     // corrected like any other measurement
     const fixed = await updateMeasurement(f.aq1, sal.id, { requestId: rid(), expectedVersion: 1, value: "35,5" }, cest(`${DAY}T09:30`));
     expect(fixed.measurement.value).toBe("35.5");
+    // its time too (an ad-hoc measurement stays ad-hoc wherever it goes)
+    const moved = await updateMeasurement(f.aq1, sal.id, { requestId: rid(), expectedVersion: 2, measuredAtLocal: `${DAY}T08:30` }, cest(`${DAY}T09:31`));
+    expect(moved.measurement.measuredAt).toBe(cest(`${DAY}T08:30`).toISOString());
+    // a member's measurement is not turned silently into an ad-hoc one (barracuda on #283): a pool that joined the table on
+    // 07-03 has its 07-04 value refused on 07-02, where it was no member
+    const joined = ((await createPool(f.admin, { requestId: rid(), name: `Uj tag ${tag}`, code: `UJTAG_${tag}`, volumeLiters: "300", groupIds: [f.group("NAPI_KIS")] }, cest("2028-07-03T08:00"))) as { id: string }).id;
+    const own = (
+      await createMeasurement(
+        f.aq1,
+        { requestId: rid(), groupId: f.group("NAPI_KIS"), poolId: joined, parameterId: f.param("SAL"), value: "34", measuredAtLocal: `${DAY}T10:00` },
+        cest(`${DAY}T10:00`),
+      )
+    ).measurement;
+    const moveOwn = (local: string) => updateMeasurement(f.admin, own.id, { requestId: rid(), expectedVersion: 1, measuredAtLocal: local }, cest(`${DAY}T10:05`));
+    expect(await code(moveOwn("2028-07-02T10:00"))).toBe("NOT_IN_GROUP");
+    // the control: within its membership the same move goes
+    expect((await moveOwn("2028-07-03T10:00")).measurement.measuredAt).toBe(cest("2028-07-03T10:00").toISOString());
 
     // the Excel: on its day, "igen" in the last column; the member's row has none
     const { buffer } = await buildWaterWorkbook({ from: DAY, to: DAY, poolIds: [pool, f.pool("RAGADOZOS")] });
