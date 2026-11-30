@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { adhocIds } from "../adhoc";
 import { writeAudit } from "../audit";
 import { prisma, SYSTEM_USER_ID } from "../db";
 import { canonicalDecimal } from "../decimal";
@@ -146,7 +147,7 @@ async function loadMapping(): Promise<Mapping> {
 }
 
 async function loadMeasurements(from: string, to: string, poolIds: string[] | null) {
-  return prisma.measurement.findMany({
+  const rows = await prisma.measurement.findMany({
     where: {
       status: "VALID",
       businessDay: { gte: dayToDate(from), lte: dayToDate(to) },
@@ -156,9 +157,14 @@ async function loadMeasurements(from: string, to: string, poolIds: string[] | nu
       unit: true,
       pool: { include: { names: true } },
       parameter: { include: { zimsNames: true, zimsUnitNames: true } },
+      round: { select: { groupId: true } },
     },
     orderBy: [{ measuredAt: "asc" }, { createdAt: "asc" }],
   });
+  // an ad-hoc pool's measurement (src/lib/adhoc.ts) never reaches the ZIMS: not the export, not the monthly package, not
+  // the "not submitted" list (Lili 2026-11-28, acrobot 2026-11-30)
+  const adhoc = await adhocIds(rows);
+  return rows.filter((m) => !adhoc.has(m.id));
 }
 
 export async function activeProfile() {

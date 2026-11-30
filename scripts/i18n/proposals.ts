@@ -2,6 +2,7 @@
 // one file a round. The import writes one only where no sheet row is filled, and reports the ones a sheet has filled since, to be deleted.
 // A decision of Lili's that must win over a sheet is no proposal: it goes in overrides.ts.
 import { AKTIVITAS_PROPOSALS } from "./javaslat-aktivitas";
+import { ALKALMI_PROPOSALS } from "./javaslat-alkalmi";
 import { ALLATOK_PROPOSALS } from "./javaslat-allatok";
 import { BEALLITASOK_PROPOSALS } from "./javaslat-beallitasok";
 import { PROFIL_PROPOSALS } from "./javaslat-profil";
@@ -31,6 +32,7 @@ export const PROPOSAL_FILES: Readonly<Record<string, Proposals>> = {
   "javaslat-aktivitas.ts": AKTIVITAS_PROPOSALS,
   "javaslat-takarmanytipus.ts": TAKARMANYTIPUS_PROPOSALS,
   "javaslat-hibakor.ts": HIBAKOR_PROPOSALS,
+  "javaslat-alkalmi.ts": ALKALMI_PROPOSALS,
 };
 
 export const PROPOSALS: Proposals = Object.assign({}, ...Object.values(PROPOSAL_FILES));
