@@ -95,6 +95,8 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
 
   // cleanup: inactive, so the later specs' home screen has no countdown
   await page.getByRole("button", { name: `${name}: inaktiválás` }).click();
+  // wait for the save: a navigation right after the click can cancel it, and the chemical stays active for the specs after this one
+  await expect(page.getByText("Inaktiválva.")).toBeVisible();
   await page.goto("/");
   await expect(page.locator('[data-testid^="due-"]').filter({ hasText: name })).toHaveCount(0);
 });
@@ -120,8 +122,8 @@ test("the home list shows the three most urgent rows and the rest under + N tov�
     return `${p}T09:00`;
   };
   const form = page.getByTestId("dosing-form");
-  const pools = await form.getByLabel("Medence", { exact: true }).locator("option").allInnerTexts();
-  expect(pools.length).toBeGreaterThanOrEqual(4);
+  // the seed's own pools, by name: the option list also holds pools other specs add (one taken into use today is not in use 12 days back)
+  const pools = ["Karantén", "Kismedence", "Korallos", "Nagymedence"];
   for (const [i, back] of [12, 7, 5, 4].entries()) {
     await form.getByLabel("Medence", { exact: true }).selectOption({ label: pools[i] });
     await form.getByLabel("Szer", { exact: true }).selectOption({ label: name });
@@ -161,4 +163,5 @@ test("the home list shows the three most urgent rows and the rest under + N tov�
   // cleanup: inactive, so the later specs' home screen has no countdown
   await page.goto("/adagolas");
   await page.getByRole("button", { name: `${name}: inaktiválás` }).click();
+  await expect(page.getByText("Inaktiválva.")).toBeVisible();
 });
