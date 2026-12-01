@@ -713,3 +713,31 @@ select.input, .meta-select { -webkit-appearance: none; appearance: none; backgro
 .edit-row > td { background: var(--c-field); padding: 12px 16px 16px; }
 .wm-editor h3 { margin: 16px 0 4px; font-size: 16px; }
 .wm-editor .toolbar { margin: 8px 0; }
+
+/* The timed replacements, one row per task (Lili 2026-12-01 "túl zsúfolt", acrobot's sample): a chip, "Szer · Medence", the "Kész" button and a row menu */
+.due-box { margin-top: 20px; background: var(--c-white); border: 1px solid var(--c-line); border-radius: var(--radius); padding: 14px 18px 12px; }
+.due-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.due-head b { font-size: 18px; }
+.due-head span { color: var(--c-muted); font-size: 13px; }
+.due-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--c-line); }
+.due-chip { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; white-space: nowrap; min-width: 64px; text-align: center; }
+.due-chip-late { background: var(--c-error-soft); color: #b3261e; }
+.due-chip-today { background: #fff1d6; color: var(--c-warn-ink); }
+.due-chip-soon { background: var(--c-primary-soft); color: var(--c-primary); }
+.due-text { flex: 1; min-width: 0; }
+.due-text small { display: block; color: var(--c-muted); font-size: 13px; margin-top: 2px; }
+.due-act { position: relative; display: flex; align-items: center; gap: 4px; }
+.due-ok { min-height: 44px; padding: 0 16px; font-size: 14px; white-space: nowrap; }
+.due-ok i { font-style: normal; opacity: 0.75; font-weight: 400; margin-left: 4px; }
+.due-ok-soft { background: var(--c-white); color: var(--c-primary); border: 1px solid var(--c-control-line); }
+.due-more { min-width: 44px; min-height: 44px; border: 0; background: transparent; font-size: 22px; color: var(--c-muted); cursor: pointer; line-height: 1; }
+.due-more:focus-visible, .due-foot:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 1px; }
+.due-menu { position: absolute; right: 0; top: 100%; z-index: 5; width: 230px; background: var(--c-white); border: 1px solid var(--c-line); border-radius: var(--radius-sm); box-shadow: 0 6px 20px rgba(17, 47, 62, 0.14); display: flex; flex-direction: column; }
+.due-menu a, .due-menu button { display: block; padding: 12px 14px; min-height: 44px; text-align: left; font-size: 14px; font-weight: 500; color: var(--c-ink); background: transparent; border: 0; text-decoration: none; cursor: pointer; font-family: inherit; }
+.due-menu > * + * { border-top: 1px solid var(--c-line); }
+.due-menu a:hover, .due-menu button:hover:not(:disabled) { background: var(--c-bg); }
+.due-foot { display: block; width: 100%; text-align: left; padding: 10px 0 2px; border: 0; border-top: 1px solid var(--c-line); background: transparent; color: var(--c-primary); font-weight: 600; font-size: 14px; cursor: pointer; font-family: inherit; }
+@media (max-width: 600px) {
+  .due-row { flex-wrap: wrap; }
+  .due-act { width: 100%; justify-content: flex-end; }
+}

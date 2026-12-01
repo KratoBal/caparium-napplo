@@ -4,7 +4,7 @@
 // admin's intake, correction and new chemical. The server decides every permission.
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DEFAULT_NOTICE_DAYS, intervalParts, intervalToDays } from "@/lib/dose-schedule";
 import { formatDay } from "@/lib/time";
 import { useKeepRow } from "./InactiveListFilter";
@@ -86,67 +86,122 @@ export type DueItem = {
   state: { kind: "COUNTDOWN"; daysLeft: number } | { kind: "TODAY" } | { kind: "OVERDUE"; daysLate: number };
 };
 
+/** How many rows the list shows before "+N további" (Lili's sample, acrobot 2026-12-01: at most three, the most urgent first). */
+export const DUE_VISIBLE_ROWS = 3;
+
 /**
- * The timed dosing's countdown (Lili 2026-12-01 10:22-10:30 UTC, card 0f0e17d8): inside the notice days "5 nap" .. "1 nap" and "MA", after the
- * due day "N napja késik" in red until somebody checks it off. The check-off IS a dosing (who, when, how much, the stock taken out): one tap
- * repeats the last dosing's amount of this chemical in this pool, "Más mennyiség" opens the dosing form with the pair filled in.
+ * The timed dosing's list (Lili 2026-12-01 10:22-10:30 UTC, card 0f0e17d8; the compact form after her "túl zsúfolt a főképernyőn", acrobot's
+ * sample of 2026-12-01 14:0x): ONE ROW PER TASK, the most urgent first. In front a coloured chip ("Késik N napja" in red, "Ma", "N nap"), then
+ * "Szer · Medence" (the due day only for a late one, small), at the end a "Kész" button with the last amount faintly on it. "Más mennyiség" and
+ * "Itt már nem használjuk" sit in one row menu (⋯). At most three rows show, the rest under "+N további". The check-off IS a dosing (who, when,
+ * how much, the stock taken out): one tap repeats the last dosing's amount of this chemical in this pool.
+ *
+ * `title` is a prop on purpose: whether this list and the stock notice ("Fogyóban") go into one "Mai teendők" box is Lili's open question; the
+ * box is a change of this one prop and the place the component is put, not of the rows.
  */
-export function DueDosings({ items, canRecord }: { items: DueItem[]; canRecord: boolean }) {
+export function DueDosings({ items, canRecord, title }: { items: DueItem[]; canRecord: boolean; title?: string }) {
   const tr = useTr();
   const { msg, busy, run } = useSend();
+  const [expanded, setExpanded] = useState(false);
+  const [menu, setMenu] = useState<string | null>(null);
+  // the row menu closes on a click elsewhere and on Escape
+  useEffect(() => {
+    if (menu === null) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent) {
+        if (e.key === "Escape") setMenu(null);
+        return;
+      }
+      if (!(e.target instanceof Element) || !e.target.closest("[data-due-menu-root]")) setMenu(null);
+    };
+    document.addEventListener("click", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("click", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [menu]);
   if (items.length === 0) return null;
-  const stateText = (st: DueItem["state"]) => (st.kind === "OVERDUE" ? tr("{n} napja késik", { n: st.daysLate }) : st.kind === "TODAY" ? tr("MA") : tr("{n} nap", { n: st.daysLeft }));
+  const chipText = (st: DueItem["state"]) =>
+    st.kind === "OVERDUE" ? tr("Késik {n} napja", { n: st.daysLate }) : st.kind === "TODAY" ? tr("Ma") : tr("{n} nap", { n: st.daysLeft });
+  const shown = expanded ? items : items.slice(0, DUE_VISIBLE_ROWS);
+  const hidden = items.length - DUE_VISIBLE_ROWS;
   return (
-    <div className="banner banner-warn" style={{ marginTop: 20 }} data-testid="notice-timed">
-      <div>{tr("Időzített cserék")}</div>
-      <ul style={{ margin: "8px 0 0", padding: 0, listStyle: "none", display: "grid", gap: 8 }}>
-        {items.map((d) => {
-          const late = d.state.kind === "OVERDUE";
-          return (
-            <li key={`${d.chemicalId}|${d.poolId}`} data-testid={`due-${d.chemicalId}-${d.poolId}`} data-late={late ? "1" : "0"} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-              <span>
-                {d.chemical} · {d.pool}:
-              </span>
-              {/* only the late ones are red (Lili: "lejárat után pirosan jelzi, hány napja késik"); the countdown and MA stay in the notice's colour */}
-              <strong data-testid="due-state" className={late ? "badge badge-invalid" : undefined}>
-                {stateText(d.state)}
-              </strong>
-              <span className="hint">({tr("esedékes: {day}", { day: formatDay(d.dueDay) })})</span>
-              {canRecord && (
-                <>
-                  <button
-                    className="btn btn-soft"
-                    type="button"
-                    disabled={busy}
-                    data-testid="due-checkoff"
-                    onClick={() =>
-                      void run("/api/dosings", { performedAtLocal: nowLocal(), poolId: d.poolId, chemicalId: d.chemicalId, quantity: d.lastQuantity, unitId: d.lastUnitId }, tr("Kipipálva: az adagolás rögzítve, a készletből levonva."))
-                    }
-                  >
-                    {tr("Kipipálom ({quantity} {unit})", { quantity: d.lastQuantity.replace(".", ","), unit: d.lastUnit })}
-                  </button>
-                  <Link href={`/adagolas?kipipal=${d.chemicalId}.${d.poolId}#adagolas`}>{tr("Más mennyiség")}</Link>
-                  {/* "Itt már nem használjuk": the pool no longer uses this chemical, so nothing is counted down for the pair (undone on the dosing page) */}
-                  <button
-                    className="btn btn-soft"
-                    type="button"
-                    disabled={busy}
-                    data-testid="due-not-in-use"
-                    onClick={() => {
-                      if (!window.confirm(tr("Itt már nem használjuk: {chemical}, {pool}? Erre a párra nem jelzünk több cserét. Az adagolás oldalon újra bekapcsolható.", { chemical: d.chemical, pool: d.pool }))) return;
-                      void run("/api/dose-schedules/not-in-use", { chemicalId: d.chemicalId, poolId: d.poolId, notInUse: true }, tr("Rendben: erre a párra nem jelzünk több cserét."));
-                    }}
-                  >
-                    {tr("Itt már nem használjuk")}
-                  </button>
-                </>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+    <section className="due-box" data-testid="notice-timed" aria-label={title ?? tr("Időzített cserék")}>
+      <div className="due-head">
+        <b>{title ?? tr("Időzített cserék")}</b>
+        <span>{tr("{n} tétel · sürgősség szerint", { n: items.length })}</span>
+      </div>
+      {shown.map((d) => {
+        const key = `${d.chemicalId}|${d.poolId}`;
+        const late = d.state.kind === "OVERDUE";
+        const kind = late ? "late" : d.state.kind === "TODAY" ? "today" : "soon";
+        return (
+          <div key={key} className="due-row" data-testid={`due-${d.chemicalId}-${d.poolId}`} data-late={late ? "1" : "0"}>
+            <span className={`due-chip due-chip-${kind}`} data-testid="due-state">
+              {chipText(d.state)}
+            </span>
+            <div className="due-text">
+              <b>{d.chemical}</b> · {d.pool}
+              {late && <small>{tr("esedékes volt: {day}", { day: formatDay(d.dueDay) })}</small>}
+            </div>
+            {canRecord && (
+              <div className="due-act" data-due-menu-root>
+                <button
+                  className={kind === "soon" ? "btn due-ok due-ok-soft" : "btn due-ok"}
+                  type="button"
+                  disabled={busy}
+                  data-testid="due-checkoff"
+                  onClick={() =>
+                    void run("/api/dosings", { performedAtLocal: nowLocal(), poolId: d.poolId, chemicalId: d.chemicalId, quantity: d.lastQuantity, unitId: d.lastUnitId }, tr("Kipipálva: az adagolás rögzítve, a készletből levonva."))
+                  }
+                >
+                  {tr("Kész")} <i>{d.lastQuantity.replace(".", ",")} {d.lastUnit}</i>
+                </button>
+                <button
+                  className="due-more"
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={menu === key}
+                  aria-label={tr("További műveletek: {chemical}, {pool}", { chemical: d.chemical, pool: d.pool })}
+                  data-testid="due-menu"
+                  onClick={() => setMenu(menu === key ? null : key)}
+                >
+                  ⋯
+                </button>
+                {menu === key && (
+                  <div className="due-menu" role="menu">
+                    <Link role="menuitem" href={`/adagolas?kipipal=${d.chemicalId}.${d.poolId}#adagolas`}>
+                      {tr("Más mennyiség")}
+                    </Link>
+                    {/* "Itt már nem használjuk": the pool no longer uses this chemical, so nothing is counted down for the pair (undone on the dosing page) */}
+                    <button
+                      role="menuitem"
+                      type="button"
+                      disabled={busy}
+                      data-testid="due-not-in-use"
+                      onClick={() => {
+                        setMenu(null);
+                        if (!window.confirm(tr("Itt már nem használjuk: {chemical}, {pool}? Erre a párra nem jelzünk több cserét. Az adagolás oldalon újra bekapcsolható.", { chemical: d.chemical, pool: d.pool }))) return;
+                        void run("/api/dose-schedules/not-in-use", { chemicalId: d.chemicalId, poolId: d.poolId, notInUse: true }, tr("Rendben: erre a párra nem jelzünk több cserét."));
+                      }}
+                    >
+                      {tr("Itt már nem használjuk")}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {items.length > DUE_VISIBLE_ROWS && (
+        <button type="button" className="due-foot" aria-expanded={expanded} data-testid="due-more-rows" onClick={() => setExpanded(!expanded)}>
+          {expanded ? tr("Kevesebb ▴") : `${tr("+ {n} további ▾", { n: hidden })}`}
+        </button>
+      )}
       <Msg msg={msg} />
-    </div>
+    </section>
   );
 }
 

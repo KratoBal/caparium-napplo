@@ -4,6 +4,7 @@
 import { AKTIVITAS_PROPOSALS } from "./javaslat-aktivitas";
 import { ALKALMI_PROPOSALS } from "./javaslat-alkalmi";
 import { IDOZITETT_ADAGOLAS_PROPOSALS } from "./javaslat-idozitett-adagolas";
+import { MAI_TEENDOK_PROPOSALS } from "./javaslat-mai-teendok";
 import { MEDENCE_KIKAPCSOLO_PROPOSALS } from "./javaslat-medence-kikapcsolo";
 import { ALLATOK_PROPOSALS } from "./javaslat-allatok";
 import { BEALLITASOK_PROPOSALS } from "./javaslat-beallitasok";
@@ -37,6 +38,7 @@ export const PROPOSAL_FILES: Readonly<Record<string, Proposals>> = {
   "javaslat-alkalmi.ts": ALKALMI_PROPOSALS,
   "javaslat-idozitett-adagolas.ts": IDOZITETT_ADAGOLAS_PROPOSALS,
   "javaslat-medence-kikapcsolo.ts": MEDENCE_KIKAPCSOLO_PROPOSALS,
+  "javaslat-mai-teendok.ts": MAI_TEENDOK_PROPOSALS,
 };
 
 export const PROPOSALS: Proposals = Object.assign({}, ...Object.values(PROPOSAL_FILES));

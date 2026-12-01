@@ -56,7 +56,7 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
   const item = page.locator('[data-testid^="due-"]').filter({ hasText: name });
   await expect(item).toContainText("Sózó");
   await expect(item.getByTestId("due-state")).toHaveText("1 nap");
-  await expect(item.getByTestId("due-checkoff")).toHaveText("Kipipálom (7 g)");
+  await expect(item.getByTestId("due-checkoff")).toHaveText("Kész 7 g");
 
   // 4. the check-off is a dosing: who, when, how much, in the log as a second row
   await item.getByTestId("due-checkoff").click();
@@ -77,6 +77,8 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
   const row = page.locator('[data-testid^="due-"]').filter({ hasText: name });
   await expect(row).toHaveCount(1);
   page.once("dialog", (d) => void d.accept());
+  // "Itt már nem használjuk" sits in the row menu (⋯)
+  await row.getByTestId("due-menu").click();
   await row.getByTestId("due-not-in-use").click();
   await expect(page.getByTestId("notice-timed").getByRole("status")).toHaveText("Rendben: erre a párra nem jelzünk több cserét.");
   await expect(page.locator('[data-testid^="due-"]').filter({ hasText: name })).toHaveCount(0);
@@ -95,4 +97,68 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
   await page.getByRole("button", { name: `${name}: inaktiválás` }).click();
   await page.goto("/");
   await expect(page.locator('[data-testid^="due-"]').filter({ hasText: name })).toHaveCount(0);
+});
+
+// Lili 2026-12-01 "túl zsúfolt a főképernyőn" (acrobot's sample): one row per task, the most urgent first, at most three rows, the rest under
+// "+N további". Four pairs of one chemical, dosed 12, 7, 5 and 4 days ago with a 7 day interval: late by 5 days, today, due in 2 days, due in 3 days.
+test("the home list shows the three most urgent rows and the rest under + N további", async ({ page }, info) => {
+  const name = `Soros szen ${info.project.name} ${info.retry} ${Date.now() % 100000}`;
+  await login(page, "teszt.admin");
+  await page.goto("/adagolas");
+  const fresh = page.getByTestId("new-chemical");
+  await fresh.getByLabel("Új vegyszer neve").fill(name);
+  await fresh.getByLabel("Készlet egysége").selectOption({ label: "g" });
+  await fresh.getByLabel("Új vegyszer csereideje", { exact: true }).fill("7");
+  await fresh.getByLabel("Új vegyszer csereidejének egysége").selectOption({ label: "nap" });
+  await fresh.getByRole("button", { name: "Felvétel" }).click();
+  await expect(fresh.getByRole("status")).toHaveText("Vegyszer felvéve.");
+
+  // Budapest's calendar day, n days back, as the datetime-local field takes it
+  const dayBack = (n: number) => {
+    const d = new Date(Date.now() - n * 86_400_000);
+    const p = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Budapest", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+    return `${p}T09:00`;
+  };
+  const form = page.getByTestId("dosing-form");
+  const pools = await form.getByLabel("Medence", { exact: true }).locator("option").allInnerTexts();
+  expect(pools.length).toBeGreaterThanOrEqual(4);
+  for (const [i, back] of [12, 7, 5, 4].entries()) {
+    await form.getByLabel("Medence", { exact: true }).selectOption({ label: pools[i] });
+    await form.getByLabel("Szer", { exact: true }).selectOption({ label: name });
+    await form.getByLabel("Mennyiség", { exact: true }).fill("120");
+    await form.getByLabel("Egység", { exact: true }).selectOption({ label: "g" });
+    await form.getByLabel("Időpont").fill(dayBack(back));
+    await form.getByRole("button", { name: "+ Adagolás mentése" }).click();
+    await expect(form.getByRole("status").first()).toHaveText("Adagolás mentve.");
+  }
+
+  await page.goto("/");
+  const box = page.getByTestId("notice-timed");
+  const rows = box.locator('[data-testid^="due-"][data-late]');
+  // three rows, the most urgent first: late by 5 days, today, then the nearest (due in 2 days); the fourth is behind the link
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0).getByTestId("due-state")).toHaveText("Késik 5 napja");
+  await expect(rows.nth(0)).toContainText(pools[0]);
+  await expect(rows.nth(0).getByTestId("due-checkoff")).toHaveText("Kész 120 g");
+  await expect(rows.nth(1).getByTestId("due-state")).toHaveText("Ma");
+  await expect(rows.nth(2).getByTestId("due-state")).toHaveText("2 nap");
+  const more = box.getByTestId("due-more-rows");
+  await expect(more).toHaveText("+ 1 további ▾");
+  await more.click();
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(3).getByTestId("due-state")).toHaveText("3 nap");
+  await expect(more).toHaveText("Kevesebb ▴");
+  await more.click();
+  await expect(rows).toHaveCount(3);
+
+  // the row menu holds the two secondary actions, and closes on Escape
+  await rows.nth(0).getByTestId("due-menu").click();
+  await expect(rows.nth(0).getByRole("menuitem", { name: "Más mennyiség" })).toBeVisible();
+  await expect(rows.nth(0).getByTestId("due-not-in-use")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(rows.nth(0).getByTestId("due-not-in-use")).toHaveCount(0);
+
+  // cleanup: inactive, so the later specs' home screen has no countdown
+  await page.goto("/adagolas");
+  await page.getByRole("button", { name: `${name}: inaktiválás` }).click();
 });
