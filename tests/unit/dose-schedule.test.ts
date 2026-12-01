@@ -10,6 +10,14 @@ describe("effectiveSchedule: a pool's own value, else the chemical's", () => {
     expect(effectiveSchedule(chem(null, 9), { replacementIntervalDays: null, noticeDays: 2 })).toBeNull();
   });
 
+  it("a pool that no longer uses the chemical counts nothing, whatever the intervals say", () => {
+    expect(effectiveSchedule(chem(28), { replacementIntervalDays: null, noticeDays: null, notInUse: true })).toBeNull();
+    expect(effectiveSchedule(chem(28), { replacementIntervalDays: 7, noticeDays: 2, notInUse: true })).toBeNull();
+    // switched back on: the same values count again; an override without the flag (the old shape) counts as in use
+    expect(effectiveSchedule(chem(28), { replacementIntervalDays: 7, noticeDays: 2, notInUse: false })).toEqual({ intervalDays: 7, noticeDays: 2 });
+    expect(effectiveSchedule(chem(28), { replacementIntervalDays: null, noticeDays: null })).toEqual({ intervalDays: 28, noticeDays: 5 });
+  });
+
   it("the chemical's values count where the pool has none", () => {
     expect(effectiveSchedule(chem(28), null)).toEqual({ intervalDays: 28, noticeDays: 5 });
     expect(effectiveSchedule(chem(28, 7), { replacementIntervalDays: null, noticeDays: null })).toEqual({ intervalDays: 28, noticeDays: 7 });

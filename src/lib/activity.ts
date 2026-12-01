@@ -33,7 +33,7 @@ export const ACTIVITY_KINDS: readonly ActivityKind[] = [
     entityTypes: ["FeedingDay", "FeedingItem", "FeedingList", "FeedingSelection", "FeedingPlan", "FeedingReference", "CalculatorRun"],
   },
   { key: "withdrawal", label: "Fagyasztó és kivétel", entityTypes: ["FeedIntakeItem", "WithdrawalItem"] },
-  { key: "dosing", label: "Vegyszeradagolás", entityTypes: ["Dosing", "StockMovement"] },
+  { key: "dosing", label: "Vegyszeradagolás", entityTypes: ["Dosing", "StockMovement", "ChemicalPoolSchedule"] },
   { key: "animals", label: "Állatok", entityTypes: ["Animal", "AnimalGroup", "AnimalOrder", "LifecycleEvent", "InitialAnimalList", "Species"] },
   {
     key: "settings",
@@ -220,6 +220,7 @@ export const ENTITY_LABEL: Readonly<Record<string, string>> = {
   WithdrawalItem: "takarmánykivétel",
   Dosing: "adagolás",
   StockMovement: "vegyszerkészlet",
+  ChemicalPoolSchedule: "medence csereidőzítése",
   Animal: "állat",
   AnimalGroup: "állatcsoport",
   AnimalOrder: "állat-sorrend",

@@ -3,7 +3,7 @@
 // stock taken out) which restarts the count. Days in December 2026 (Budapest winter time, +01:00).
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
-import { createChemical, invalidateDosing, saveDosing, stockLevels, updateChemical, updateChemicalSchema, dosingSchema } from "@/lib/dosing";
+import { createChemical, invalidateDosing, saveDosing, setPoolNotInUse, stockLevels, updateChemical, updateChemicalSchema, dosingSchema } from "@/lib/dosing";
 import { dueDosings } from "@/lib/dose-due";
 import { AppError } from "@/lib/errors";
 import { fixtures, rid } from "./fixtures";
@@ -198,5 +198,75 @@ describe("a pool's own values (point 2): set at the dosing, the chemical's where
     const entry2 = await prisma.auditEntry.findFirstOrThrow({ where: { entityType: "Dosing", entityId: same.dosingId } });
     expect(Object.keys(entry2.changes as object)).not.toContain("poolIntervalDays");
     for (const bad of [0, 3651, 2.5]) expect(() => dosingSchema.parse({ requestId: rid(), poolId: f.pool("SOZO"), chemicalId: c.id, quantity: "1", unitId: unit.g, schedule: { replacementIntervalDays: bad } })).toThrow();
+  });
+});
+
+describe("\"Itt már nem használjuk\" (review of #284): a pool switches one chemical's timed replacement off", () => {
+  const off = (chemicalId: string, pool: string, notInUse: boolean, actor = f.aq1, requestId = rid()) =>
+    setPoolNotInUse(actor, { requestId, chemicalId, poolId: f.pool(pool), notInUse }, noon("2026-12-02"));
+
+  it("a pair that was dosed once and stands late disappears from the list, and only that pair; the other pool keeps counting", async () => {
+    const c = await timedChemical(14);
+    await dose(c.id, "2026-12-01", "SOZO");
+    await dose(c.id, "2026-12-01", "NAGY");
+    // both are late on the 20th
+    expect((await due("2026-12-20", c.id)).map((d) => d.poolId).sort()).toEqual([f.pool("NAGY"), f.pool("SOZO")].sort());
+    expect(await off(c.id, "SOZO", true)).toMatchObject({ changed: true });
+    expect((await due("2026-12-20", c.id)).map((d) => d.poolId)).toEqual([f.pool("NAGY")]);
+    // the dosing itself and its stock movement were not touched
+    expect(await prisma.dosing.count({ where: { chemicalId: c.id, poolId: f.pool("SOZO"), status: "VALID" } })).toBe(1);
+  });
+
+  it("it works for a chemical with no row of the pool yet (the row is created, intervals null) and for a pool with its own interval", async () => {
+    const c = await timedChemical(undefined);
+    await dose(c.id, "2026-12-01", "SOZO", "50", { schedule: { replacementIntervalDays: 7 } });
+    expect((await due("2026-12-09", c.id)).length).toBe(1);
+    await off(c.id, "SOZO", true);
+    expect(await due("2026-12-09", c.id)).toEqual([]);
+    expect(await prisma.chemicalPoolSchedule.findFirstOrThrow({ where: { chemicalId: c.id, poolId: f.pool("SOZO") } })).toMatchObject({ notInUse: true, replacementIntervalDays: 7 });
+    const d = await timedChemical(14);
+    await dose(d.id, "2026-12-01", "NAGY");
+    await off(d.id, "NAGY", true);
+    expect(await prisma.chemicalPoolSchedule.findFirstOrThrow({ where: { chemicalId: d.id, poolId: f.pool("NAGY") } })).toMatchObject({ notInUse: true, replacementIntervalDays: null, noticeDays: null });
+  });
+
+  it("switching it back on lists the pair again from its last valid dosing; a new dosing while it is off does not switch it on", async () => {
+    const c = await timedChemical(14);
+    await dose(c.id, "2026-12-01", "SOZO");
+    await off(c.id, "SOZO", true);
+    await dose(c.id, "2026-12-03", "SOZO");
+    expect(await due("2026-12-17", c.id)).toEqual([]);
+    await off(c.id, "SOZO", false);
+    const back = await due("2026-12-17", c.id);
+    expect(back.map((d) => [d.dueDay, d.state])).toEqual([["2026-12-17", { kind: "TODAY" }]]);
+  });
+
+  it("the audit names the pair's row, before and after; the same state writes nothing; a replayed request is a no-op", async () => {
+    const c = await timedChemical(14);
+    await dose(c.id, "2026-12-01", "SOZO");
+    const req = rid();
+    await off(c.id, "SOZO", true, f.aq1, req);
+    const row = await prisma.chemicalPoolSchedule.findFirstOrThrow({ where: { chemicalId: c.id, poolId: f.pool("SOZO") } });
+    const entries = await prisma.auditEntry.findMany({ where: { entityType: "ChemicalPoolSchedule", entityId: row.id } });
+    expect(entries.map((e) => e.changes)).toEqual([{ notInUse: { before: false, after: true } }]);
+    expect(await off(c.id, "SOZO", true, f.aq1, req)).toMatchObject({ replayed: true });
+    expect(await off(c.id, "SOZO", true)).toMatchObject({ changed: false });
+    expect(await prisma.auditEntry.count({ where: { entityType: "ChemicalPoolSchedule", entityId: row.id } })).toBe(1);
+    await off(c.id, "SOZO", false);
+    expect((await prisma.auditEntry.count({ where: { entityType: "ChemicalPoolSchedule", entityId: row.id } }))).toBe(2);
+  });
+
+  it("a reader of the module and a module without access change nothing; an unknown chemical or pool is a 404", async () => {
+    const c = await timedChemical(14);
+    await dose(c.id, "2026-12-01", "SOZO");
+    const reader = await prisma.user.create({ data: { loginId: `olvaso-adagolas-${rid()}`, fullName: "Olvasó Adagolás", role: "AQUARIST", passwordHash: "x" } });
+    await prisma.modulePermission.create({ data: { userId: reader.id, module: "DOSING", level: "READ" } });
+    await expectCode(off(c.id, "SOZO", true, { id: reader.id, role: "AQUARIST" }), "READ_ONLY");
+    const none = await prisma.user.create({ data: { loginId: `nincs-adagolas-${rid()}`, fullName: "Nincs Adagolás", role: "AQUARIST", passwordHash: "x" } });
+    await prisma.modulePermission.create({ data: { userId: none.id, module: "DOSING", level: "NONE" } });
+    await expectCode(off(c.id, "SOZO", true, { id: none.id, role: "AQUARIST" }), "NO_ACCESS");
+    expect(await prisma.chemicalPoolSchedule.count({ where: { chemicalId: c.id } })).toBe(0);
+    await expectCode(setPoolNotInUse(f.aq1, { requestId: rid(), chemicalId: crypto.randomUUID(), poolId: f.pool("SOZO"), notInUse: true }), "CHEMICAL_NOT_FOUND");
+    await expectCode(setPoolNotInUse(f.aq1, { requestId: rid(), chemicalId: c.id, poolId: crypto.randomUUID(), notInUse: true }), "POOL_NOT_FOUND");
   });
 });

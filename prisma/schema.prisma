@@ -1385,6 +1385,9 @@ model ChemicalPoolSchedule {
   poolId                  String    @db.Uuid
   replacementIntervalDays Int?
   noticeDays              Int?
+  // "Itt már nem használjuk" (review of #284, acrobot 2026-12-01): this chemical is no longer used in this pool, so nothing is counted down
+  // for the pair, whatever the intervals say. The row and its history stay; turning it back on is one click on the dosing page.
+  notInUse                Boolean   @default(false)
   updatedById             String    @db.Uuid
   updatedAt               DateTime  @default(now()) @db.Timestamptz(3)
   chemical                Chemical  @relation(fields: [chemicalId], references: [id])
