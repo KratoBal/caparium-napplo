@@ -66,6 +66,7 @@ model User {
   zimsNames         UserZimsName[]
   modulePermissions ModulePermission[]
   dosingsPerformed  Dosing[]
+  chemicalSchedulesSet ChemicalPoolSchedule[]
   sessions          Session[]
   passwordResets    PasswordReset[]
 
@@ -170,6 +171,7 @@ model Pool {
   references   ReferenceRange[]
   ticks        PoolTick[]
   periods      PoolPeriod[]
+  chemicalSchedules ChemicalPoolSchedule[]
 
   @@map("pool")
 }
@@ -1359,13 +1361,38 @@ model Chemical {
   id          String          @id @default(uuid()) @db.Uuid
   stockUnitId String          @db.Uuid
   active      Boolean         @default(true)
+  // Lili 2026-12-01 (Caparium thread, card 0f0e17d8): a TIMED chemical (carbon, a nitrate-binding pad: replaced in the same place
+  // every x weeks). replacementIntervalDays null = the chemical is not timed; noticeDays = how many days before the due day the
+  // home page starts the countdown (default 5). Both can be overridden for one pool (ChemicalPoolSchedule).
+  replacementIntervalDays Int?
+  noticeDays              Int             @default(5)
   createdAt   DateTime        @default(now()) @db.Timestamptz(3)
   stockUnit   Unit            @relation(fields: [stockUnitId], references: [id])
   names       ChemicalName[]
   dosings     Dosing[]
   movements   StockMovement[]
+  poolSchedules ChemicalPoolSchedule[]
 
   @@map("chemical")
+}
+
+// Lili 2026-12-01 10:24-10:30 UTC (card 0f0e17d8): the chemical's replacement interval and notice days for ONE pool, set where the dosing
+// is recorded. A null column = the chemical's own value counts. The countdown itself is never stored: it is the pool's last valid
+// dosing of the chemical plus the interval, so a check-off (a dosing) restarts it and an invalidation takes it back.
+model ChemicalPoolSchedule {
+  id                      String    @id @default(uuid()) @db.Uuid
+  chemicalId              String    @db.Uuid
+  poolId                  String    @db.Uuid
+  replacementIntervalDays Int?
+  noticeDays              Int?
+  updatedById             String    @db.Uuid
+  updatedAt               DateTime  @default(now()) @db.Timestamptz(3)
+  chemical                Chemical  @relation(fields: [chemicalId], references: [id])
+  pool                    Pool      @relation(fields: [poolId], references: [id])
+  updatedBy               User      @relation(fields: [updatedById], references: [id])
+
+  @@unique([chemicalId, poolId])
+  @@map("chemical_pool_schedule")
 }
 
 // K3: a chemical's name over time

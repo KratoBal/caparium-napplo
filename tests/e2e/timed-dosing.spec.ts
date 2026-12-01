@@ -1,0 +1,78 @@
+// Lili 2026-12-01 10:22-10:30 UTC (Caparium thread, card 0f0e17d8): the timed dosing (carbon, a nitrate-binding pad: replaced in the same place
+// every x weeks). The rules and the stock are measured in tests/integration/timed-dosing.test.ts and tests/unit/dose-schedule.test.ts; here it
+// is the real pages: the admin gives a new chemical its timing, a dosing sets the pool's own interval, the home screen counts down, and the
+// check-off on the home screen is an ordinary dosing (a second row in the log).
+import { expect, test, type Page } from "@playwright/test";
+
+const PASSWORD = process.env.SEED_TEST_PASSWORD ?? "";
+
+async function login(page: Page, loginId: string) {
+  await page.goto("/belepes");
+  await page.getByLabel("Felhasználónév").fill(loginId);
+  await page.getByLabel("Jelszó").fill(PASSWORD);
+  await page.getByRole("button", { name: "Bejelentkezés" }).click();
+  await expect(page.getByRole("heading", { name: "Jó munkát!" })).toBeVisible();
+}
+
+test.beforeAll(() => {
+  if (!PASSWORD) throw new Error("SEED_TEST_PASSWORD must be set for the e2e run");
+});
+
+test("a timed chemical: the dosing's own interval, the home countdown and the check-off as a dosing", async ({ page }, info) => {
+  // a name of its own per project and attempt: the chemical stays in the database, and is made inactive at the end so the home screen of the
+  // specs after this one carries no countdown
+  const name = `Idozitett szen ${info.project.name} ${info.retry} ${Date.now() % 100000}`;
+  await login(page, "teszt.admin");
+  await page.goto("/adagolas");
+
+  // 1. the admin gives the new chemical its timing: every 30 days, the notice at the default 5 (left empty)
+  const fresh = page.getByTestId("new-chemical");
+  await fresh.getByLabel("Új vegyszer neve").fill(name);
+  await fresh.getByLabel("Készlet egysége").selectOption({ label: "g" });
+  await fresh.getByLabel("Új vegyszer csereideje", { exact: true }).fill("30");
+  await fresh.getByLabel("Új vegyszer csereidejének egysége").selectOption({ label: "nap" });
+  await fresh.getByRole("button", { name: "Felvétel" }).click();
+  await expect(fresh.getByRole("status")).toHaveText("Vegyszer felvéve.");
+  await expect(page.getByTestId("stock").getByRole("row").filter({ hasText: name })).toContainText("30 naponta cserélendő");
+
+  // 2. a dosing in the Sózó pool with the pool's own interval of 1 day: due tomorrow, inside the 5 notice days, so the count shows today
+  const form = page.getByTestId("dosing-form");
+  await form.getByLabel("Medence", { exact: true }).selectOption({ label: "Sózó" });
+  await form.getByLabel("Szer", { exact: true }).selectOption({ label: name });
+  await form.getByLabel("Mennyiség", { exact: true }).fill("7");
+  await form.getByLabel("Egység", { exact: true }).selectOption({ label: "g" });
+  // the section opens by itself for a chemical that is timed (this one is: 30 days); a click on its heading would close it
+  const schedule = form.getByTestId("dosing-schedule");
+  if (!(await schedule.evaluate((el) => (el as HTMLDetailsElement).open))) await schedule.locator("summary").click();
+  await form.getByLabel("Csereidő ennél a medencénél").fill("1");
+  await form.getByLabel("Csereidő egysége", { exact: true }).selectOption({ label: "nap" });
+  await form.getByRole("button", { name: "+ Adagolás mentése" }).click();
+  await expect(form.getByRole("status").first()).toHaveText("Adagolás mentve.");
+  const log = page.getByTestId("dosing-log");
+  await expect(log.getByRole("row").filter({ hasText: name })).toHaveCount(1);
+
+  // 3. the home screen counts down for this chemical in this pool, and offers the check-off with the last amount
+  await page.goto("/");
+  const item = page.locator('[data-testid^="due-"]').filter({ hasText: name });
+  await expect(item).toContainText("Sózó");
+  await expect(item.getByTestId("due-state")).toHaveText("1 nap");
+  await expect(item.getByTestId("due-checkoff")).toHaveText("Kipipálom (7 g)");
+
+  // 4. the check-off is a dosing: who, when, how much, in the log as a second row
+  await item.getByTestId("due-checkoff").click();
+  await expect(page.getByTestId("notice-timed").getByRole("status")).toHaveText("Kipipálva: az adagolás rögzítve, a készletből levonva.");
+  await page.goto("/adagolas");
+  await expect(log.getByRole("row").filter({ hasText: name })).toHaveCount(2);
+  await expect(log.getByRole("row").filter({ hasText: name }).first()).toContainText("7 g");
+
+  // 5. the pool's own value is kept: the form shows it for this pair
+  const again = page.getByTestId("dosing-form");
+  await again.getByLabel("Medence", { exact: true }).selectOption({ label: "Sózó" });
+  await again.getByLabel("Szer", { exact: true }).selectOption({ label: name });
+  await expect(again.getByLabel("Csereidő ennél a medencénél")).toHaveValue("1");
+
+  // cleanup: inactive, so the later specs' home screen has no countdown
+  await page.getByRole("button", { name: `${name}: inaktiválás` }).click();
+  await page.goto("/");
+  await expect(page.locator('[data-testid^="due-"]').filter({ hasText: name })).toHaveCount(0);
+});
