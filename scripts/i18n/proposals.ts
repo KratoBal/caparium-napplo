@@ -3,6 +3,7 @@
 // A decision of Lili's that must win over a sheet is no proposal: it goes in overrides.ts.
 import { AKTIVITAS_PROPOSALS } from "./javaslat-aktivitas";
 import { ALKALMI_PROPOSALS } from "./javaslat-alkalmi";
+import { IDOZITETT_ADAGOLAS_PROPOSALS } from "./javaslat-idozitett-adagolas";
 import { ALLATOK_PROPOSALS } from "./javaslat-allatok";
 import { BEALLITASOK_PROPOSALS } from "./javaslat-beallitasok";
 import { PROFIL_PROPOSALS } from "./javaslat-profil";
@@ -33,6 +34,7 @@ export const PROPOSAL_FILES: Readonly<Record<string, Proposals>> = {
   "javaslat-takarmanytipus.ts": TAKARMANYTIPUS_PROPOSALS,
   "javaslat-hibakor.ts": HIBAKOR_PROPOSALS,
   "javaslat-alkalmi.ts": ALKALMI_PROPOSALS,
+  "javaslat-idozitett-adagolas.ts": IDOZITETT_ADAGOLAS_PROPOSALS,
 };
 
 export const PROPOSALS: Proposals = Object.assign({}, ...Object.values(PROPOSAL_FILES));

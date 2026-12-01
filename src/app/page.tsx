@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { DueDosings } from "@/components/DosingForms";
 import { Shell } from "@/components/Shell";
+import { dueDosings, dueItems } from "@/lib/dose-due";
 import { helperStockAccess } from "@/lib/helper-access";
 import { pageTr } from "@/lib/i18n/server";
 import { feedingHelper, waterHelper } from "@/lib/helpers";
@@ -43,11 +45,14 @@ export default async function OverviewPage() {
   const water = (await moduleLevel(prisma, user.id, user.role, "WATER")) !== "NONE";
   const { done, total } = water ? await dailyProgress(today) : { done: 0, total: 0 };
   const feeding = (await moduleLevel(prisma, user.id, user.role, "FEEDING")) !== "NONE";
-  const dosing = (await moduleLevel(prisma, user.id, user.role, "DOSING")) !== "NONE";
+  const dosingLevel = await moduleLevel(prisma, user.id, user.role, "DOSING");
+  const dosing = dosingLevel !== "NONE";
   const withdrawal = (await moduleLevel(prisma, user.id, user.role, "WITHDRAWAL")) !== "NONE";
   // JAV-07, ADA-07: in-app notices (NY-09 default: no e-mail)
   const missed = water ? await missedMeasurements() : { due: false, pools: [] as string[] };
   const low = dosing ? await runningOut() : [];
+  // card 0f0e17d8 (Lili 2026-12-01): the timed replacements inside their notice days, today or late; seen with the dosing module, as the stock notice
+  const timed = dosing ? dueItems(await dueDosings()) : [];
   // a reopened day stays open until an admin closes it again: list it so it is not forgotten
   const reopened =
     water && (await moduleLevel(prisma, user.id, user.role, "WATER")) === "ADMIN"
@@ -107,6 +112,7 @@ export default async function OverviewPage() {
           )}
         </div>
       )}
+      <DueDosings items={timed} canRecord={dosingLevel === "RECORD" || dosingLevel === "ADMIN"} />
       {/* caparium-hibak-5 (Balázs 2026-10-20 11:37 UTC, the customer's layout): illustrated cards, 3-2-3, the picture
           above, the caption below, each to its module; a card shows only with access to its module, as the tiles did */}
       <nav className="home-cards" aria-label={tr("Modulok")}>

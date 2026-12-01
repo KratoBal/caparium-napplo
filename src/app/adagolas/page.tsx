@@ -1,11 +1,12 @@
 import { ChemistryCalculator } from "@/components/ChemistryCalculator";
 import { InactiveListFilter, InactiveRowShell } from "@/components/InactiveListFilter";
-import { ChemicalActive, ChemicalEdit, DosingEdit, DosingForm, MovementForm, NewChemical, type ChemicalOpt } from "@/components/DosingForms";
+import { ChemicalActive, ChemicalEdit, DosingEdit, DosingForm, DueDosings, MovementForm, NewChemical, type ChemicalOpt, type DosingInitial } from "@/components/DosingForms";
 import { InvalidateButton } from "@/components/FeedingForms";
 import { Shell } from "@/components/Shell";
 import { waterHelper } from "@/lib/helpers";
 import { chemistryCalcPools } from "@/lib/chemistry-calc";
 import { prisma } from "@/lib/db";
+import { dueDosings, dueItems, scheduleValues } from "@/lib/dose-due";
 import { dosingLog, stockLevels } from "@/lib/dosing";
 import { AppError } from "@/lib/errors";
 import { moduleLevel, pickValid } from "@/lib/master";
@@ -19,7 +20,7 @@ export const dynamic = "force-dynamic";
 const num = (v: number) => String(v).replace(".", ",");
 
 // ADA-01..ADA-06, JAV-09: dosing by pool, the log (filterable, printable as PDF: ADA-04), the stock.
-export default async function DosingPage({ searchParams }: { searchParams: Promise<{ tol?: string; ig?: string; medence?: string; szer?: string }> }) {
+export default async function DosingPage({ searchParams }: { searchParams: Promise<{ tol?: string; ig?: string; medence?: string; szer?: string; kipipal?: string }> }) {
   const { user, level } = await requireModuleRead("DOSING");
   const { tr } = await pageTr(user);
   const sp = await searchParams;
@@ -30,13 +31,22 @@ export default async function DosingPage({ searchParams }: { searchParams: Promi
   const poolId = sp.medence && uuid.test(sp.medence) ? sp.medence : null;
   const chemicalId = sp.szer && uuid.test(sp.szer) ? sp.szer : null;
   const now = new Date();
-  const [pools, stock, units, calcPools, exportLevel] = await Promise.all([
+  const [pools, stock, units, calcPools, exportLevel, timedList, schedules] = await Promise.all([
     prisma.pool.findMany({ where: poolInUse(today), include: { names: true }, orderBy: { code: "asc" } }),
     stockLevels(now),
     prisma.unit.findMany({ where: { active: true, dimension: { in: ["MASS", "VOLUME", "COUNT"] } }, orderBy: { symbol: "asc" } }),
     chemistryCalcPools(now, tr),
     moduleLevel(prisma, user.id, user.role, "EXPORT"),
+    dueDosings(now),
+    scheduleValues(),
   ]);
+  // "Más mennyiség" on a due item (card 0f0e17d8): the form opens with the pair and the last dosing's amount filled in
+  let initial: DosingInitial | undefined;
+  const pair = sp.kipipal?.split(".");
+  if (pair && pair.length === 2 && uuid.test(pair[0]!) && uuid.test(pair[1]!)) {
+    const lastDosing = await prisma.dosing.findFirst({ where: { chemicalId: pair[0]!, poolId: pair[1]!, status: "VALID" }, orderBy: [{ businessDay: "desc" }, { performedAt: "desc" }] });
+    if (lastDosing) initial = { poolId: lastDosing.poolId, chemicalId: lastDosing.chemicalId, quantity: lastDosing.quantity.toString(), unitId: lastDosing.unitId };
+  }
   let log: Awaited<ReturnType<typeof dosingLog>> = [];
   let error: string | null = null;
   try {
@@ -53,11 +63,14 @@ export default async function DosingPage({ searchParams }: { searchParams: Promi
   const isAdmin = level === "ADMIN";
   return (
     <Shell title={tr("Vegyszeradagolás")} active="dosing" user={user} helper={(await moduleLevel(prisma, user.id, user.role, "WATER")) !== "NONE" ? await waterHelper(true, new Date(), tr) : null}>
+      <div className="no-print">
+        <DueDosings items={dueItems(timedList)} canRecord={canRecord} />
+      </div>
       {canRecord && (
         <div className="card no-print">
           <h2>{tr("Adagolás")}</h2>
           <p className="hint">{tr("Mentés után az űrlap marad: a következő adagolás a nap újabb sora (ADA-03). A szer a saját egységének dimenziójában adagolható.")}</p>
-          <DosingForm pools={poolOpts} chemicals={chemOpts} />
+          <DosingForm pools={poolOpts} chemicals={chemOpts} schedules={schedules} initial={initial} />
         </div>
       )}
       {/* caparium-hibak-3: a calculation, saves nothing; open to everyone who sees the dosing page */}
@@ -164,7 +177,16 @@ export default async function DosingPage({ searchParams }: { searchParams: Promi
           <tbody>
             {stock.map((c) => (
               <InactiveRowShell key={c.id} id={c.id} active={c.active}>
-                <td>{c.name}</td>
+                <td>
+                  {c.name}
+                  {c.replacementIntervalDays != null && (
+                    <div className="hint" data-testid={`timed-${c.id}`}>
+                      {c.replacementIntervalDays % 7 === 0
+                        ? tr("{n} hetente cserélendő", { n: c.replacementIntervalDays / 7 })
+                        : tr("{n} naponta cserélendő", { n: c.replacementIntervalDays })}
+                    </div>
+                  )}
+                </td>
                 <td className="keep">
                   <span className={c.negative ? "badge badge-invalid" : undefined}>
                     {num(c.level)} {c.unit}
