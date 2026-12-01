@@ -85,10 +85,10 @@ export function dueItems(list: DueDosing[]) {
 export async function scheduleValues() {
   const chemicals = await prisma.chemical.findMany({ where: { active: true }, include: { poolSchedules: true } });
   const own: Record<string, { replacementIntervalDays: number | null; noticeDays: number }> = {};
-  const pool: Record<string, { replacementIntervalDays: number | null; noticeDays: number | null }> = {};
+  const pool: Record<string, { replacementIntervalDays: number | null; noticeDays: number | null; notInUse: boolean }> = {};
   for (const c of chemicals) {
     own[c.id] = { replacementIntervalDays: c.replacementIntervalDays, noticeDays: c.noticeDays };
-    for (const p of c.poolSchedules) pool[`${c.id}|${p.poolId}`] = { replacementIntervalDays: p.replacementIntervalDays, noticeDays: p.noticeDays };
+    for (const p of c.poolSchedules) pool[`${c.id}|${p.poolId}`] = { replacementIntervalDays: p.replacementIntervalDays, noticeDays: p.noticeDays, notInUse: p.notInUse };
   }
   return { own, pool };
 }

@@ -16,7 +16,7 @@ export type ChemicalOpt = { id: string; name: string; units: { id: string; symbo
 /** card 0f0e17d8: the chemicals' own timed values, and the pools' overrides keyed "chemicalId|poolId" (null = the chemical's counts) */
 export type ScheduleValues = {
   own: Record<string, { replacementIntervalDays: number | null; noticeDays: number }>;
-  pool: Record<string, { replacementIntervalDays: number | null; noticeDays: number | null }>;
+  pool: Record<string, { replacementIntervalDays: number | null; noticeDays: number | null; notInUse: boolean }>;
 };
 export type DosingInitial = { poolId: string; chemicalId: string; quantity: string; unitId: string };
 
@@ -126,6 +126,19 @@ export function DueDosings({ items, canRecord }: { items: DueItem[]; canRecord: 
                     {tr("Kipipálom ({quantity} {unit})", { quantity: d.lastQuantity.replace(".", ","), unit: d.lastUnit })}
                   </button>
                   <Link href={`/adagolas?kipipal=${d.chemicalId}.${d.poolId}#adagolas`}>{tr("Más mennyiség")}</Link>
+                  {/* "Itt már nem használjuk": the pool no longer uses this chemical, so nothing is counted down for the pair (undone on the dosing page) */}
+                  <button
+                    className="btn btn-soft"
+                    type="button"
+                    disabled={busy}
+                    data-testid="due-not-in-use"
+                    onClick={() => {
+                      if (!window.confirm(tr("Itt már nem használjuk: {chemical}, {pool}? Erre a párra nem jelzünk több cserét. Az adagolás oldalon újra bekapcsolható.", { chemical: d.chemical, pool: d.pool }))) return;
+                      void run("/api/dose-schedules/not-in-use", { chemicalId: d.chemicalId, poolId: d.poolId, notInUse: true }, tr("Rendben: erre a párra nem jelzünk több cserét."));
+                    }}
+                  >
+                    {tr("Itt már nem használjuk")}
+                  </button>
                 </>
               )}
             </li>
@@ -247,9 +260,27 @@ export function DosingForm({ pools, chemicals, schedules, initial }: { pools: Op
         )}
       </div>
       {schedules && (
-        <details className="toolbar" style={{ display: "block" }} open={Boolean(stored || own?.replacementIntervalDays != null)} data-testid="dosing-schedule">
+        <details className="toolbar" style={{ display: "block" }} open={Boolean(stored?.notInUse || stored?.replacementIntervalDays != null || stored?.noticeDays != null || own?.replacementIntervalDays != null)} data-testid="dosing-schedule">
           <summary>{tr("Időzített csere (nem kötelező)")}</summary>
           <p className="hint">{tr("Szén, nitrátmegkötő lapocska: x hetente csere ugyanott. Ami itt üres, arra a szer saját értéke érvényes; amit itt megadsz, az csak erre a medencére és erre a szerre szól.")}</p>
+          <div className="toolbar" data-testid="dosing-not-in-use">
+            <span className={stored?.notInUse ? "badge badge-invalid" : "hint"}>{stored?.notInUse ? tr("Itt már nem használjuk: erre a párra nem jelzünk cserét.") : tr("Ennél a medencénél a csere jelzése él.")}</span>
+            <button
+              className="btn btn-soft"
+              type="button"
+              disabled={busy}
+              data-testid="not-in-use-toggle"
+              onClick={() =>
+                void run(
+                  "/api/dose-schedules/not-in-use",
+                  { chemicalId: chemId, poolId: pool, notInUse: !stored?.notInUse },
+                  stored?.notInUse ? tr("Újra jelezzük a cserét erre a párra.") : tr("Rendben: erre a párra nem jelzünk több cserét."),
+                )
+              }
+            >
+              {stored?.notInUse ? tr("Újra használjuk") : tr("Itt már nem használjuk")}
+            </button>
+          </div>
           <div className="toolbar">
             <label className="field">
               {tr("Csereidő")}

@@ -11,14 +11,16 @@ export const DEFAULT_NOTICE_DAYS = 5;
 export const MAX_INTERVAL_DAYS = 3650;
 export const MAX_NOTICE_DAYS = 365;
 
-export type ScheduleValues = { replacementIntervalDays: number | null; noticeDays: number | null };
+export type ScheduleValues = { replacementIntervalDays: number | null; noticeDays: number | null; notInUse?: boolean };
 export type Effective = { intervalDays: number; noticeDays: number };
 
 /**
  * The values that count for one chemical in one pool: the pool's own where it has one, else the chemical's. `null` when no interval
- * is given anywhere (the chemical is not timed here): nothing is counted down.
+ * is given anywhere (the chemical is not timed here), or when the pool says it no longer uses the chemical ("Itt már nem használjuk"):
+ * nothing is counted down.
  */
 export function effectiveSchedule(chemical: { replacementIntervalDays: number | null; noticeDays: number }, override: ScheduleValues | null): Effective | null {
+  if (override?.notInUse) return null;
   const intervalDays = override?.replacementIntervalDays ?? chemical.replacementIntervalDays;
   if (intervalDays === null || intervalDays === undefined) return null;
   return { intervalDays, noticeDays: override?.noticeDays ?? chemical.noticeDays };

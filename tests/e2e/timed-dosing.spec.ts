@@ -71,6 +71,26 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
   await again.getByLabel("Szer", { exact: true }).selectOption({ label: name });
   await expect(again.getByLabel("Csereidő ennél a medencénél")).toHaveValue("1");
 
+  // 6. "Itt már nem használjuk" straight from the home row (review of #284): the pair leaves the list, the dosing page offers the way back
+  await expect(again.getByTestId("dosing-not-in-use")).toContainText("Ennél a medencénél a csere jelzése él.");
+  await page.goto("/");
+  const row = page.locator('[data-testid^="due-"]').filter({ hasText: name });
+  await expect(row).toHaveCount(1);
+  page.once("dialog", (d) => void d.accept());
+  await row.getByTestId("due-not-in-use").click();
+  await expect(page.getByTestId("notice-timed").getByRole("status")).toHaveText("Rendben: erre a párra nem jelzünk több cserét.");
+  await expect(page.locator('[data-testid^="due-"]').filter({ hasText: name })).toHaveCount(0);
+  await page.goto("/adagolas");
+  const back = page.getByTestId("dosing-form");
+  await back.getByLabel("Medence", { exact: true }).selectOption({ label: "Sózó" });
+  await back.getByLabel("Szer", { exact: true }).selectOption({ label: name });
+  await expect(back.getByTestId("dosing-not-in-use")).toContainText("Itt már nem használjuk: erre a párra nem jelzünk cserét.");
+  await back.getByTestId("not-in-use-toggle").click();
+  await expect(back.getByTestId("dosing-not-in-use")).toContainText("Ennél a medencénél a csere jelzése él.");
+  await page.goto("/");
+  await expect(page.locator('[data-testid^="due-"]').filter({ hasText: name })).toHaveCount(1);
+  await page.goto("/adagolas");
+
   // cleanup: inactive, so the later specs' home screen has no countdown
   await page.getByRole("button", { name: `${name}: inaktiválás` }).click();
   await page.goto("/");

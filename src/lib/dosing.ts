@@ -177,6 +177,48 @@ async function savePoolSchedule(tx: Tx, actor: Actor, chemicalId: string, poolId
   return changes;
 }
 
+export const poolNotInUseSchema = z.object({ requestId, chemicalId: z.uuid(), poolId: z.uuid(), notInUse: z.boolean() });
+
+/**
+ * "Itt már nem használjuk" (review of #284, acrobot 2026-12-01): switches the timed replacement of ONE chemical in ONE pool off, or back
+ * on. Its own save, not part of a dosing: the home page's row has the button, and nothing is dosed or taken out of the stock. The row of
+ * the pair is created when it is missing (the intervals stay null: the chemical's own count), never deleted; the audit row is the pair's
+ * schedule row, whose chemical and pool the row itself names. It needs the right to
+ * record a dosing, the same as the check-off next to it.
+ */
+export async function setPoolNotInUse(actor: Actor, raw: z.input<typeof poolNotInUseSchema>, serverNow = new Date()) {
+  const input = poolNotInUseSchema.parse(raw);
+  if (await prisma.auditEntry.findFirst({ where: { requestId: input.requestId } })) return { replayed: true };
+  const level = await moduleLevel(prisma, actor.id, actor.role, "DOSING");
+  if (level === "NONE") throw new AppError(403, "NO_ACCESS", "Ehhez a modulhoz nincs jogosultságod.");
+  if (level === "READ") throw new AppError(403, "READ_ONLY", "Ebben a modulban csak olvasási jogod van.");
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "chemical" WHERE "id" = ${input.chemicalId}::uuid FOR SHARE`;
+    const chem = await tx.chemical.findUnique({ where: { id: input.chemicalId } });
+    if (!chem) throw new AppError(404, "CHEMICAL_NOT_FOUND", "A vegyszer nem található.");
+    const pool = await tx.pool.findUnique({ where: { id: input.poolId } });
+    if (!pool) throw new AppError(404, "POOL_NOT_FOUND", "A medence nem található.");
+    const cur = await tx.chemicalPoolSchedule.findUnique({ where: { chemicalId_poolId: { chemicalId: chem.id, poolId: pool.id } } });
+    const changes = diffFields({ notInUse: cur?.notInUse ?? false }, { notInUse: input.notInUse });
+    if (Object.keys(changes).length === 0) return { replayed: false, changed: false };
+    const row = await tx.chemicalPoolSchedule.upsert({
+      where: { chemicalId_poolId: { chemicalId: chem.id, poolId: pool.id } },
+      create: { chemicalId: chem.id, poolId: pool.id, notInUse: input.notInUse, updatedById: actor.id, updatedAt: serverNow },
+      update: { notInUse: input.notInUse, updatedById: actor.id, updatedAt: serverNow },
+    });
+    await writeAudit(tx, {
+      userId: actor.id,
+      action: cur ? "UPDATE" : "CREATE",
+      entityType: "ChemicalPoolSchedule",
+      entityId: row.id,
+      changes,
+      reason: null,
+      requestId: input.requestId,
+    });
+    return { replayed: false, changed: true };
+  });
+}
+
 export const dosingInvalidateSchema = z.object({ requestId, expectedVersion: z.number().int().min(1), reason: reason.optional() });
 
 /** Invalidates a dosing and its movement together (R-16). */
