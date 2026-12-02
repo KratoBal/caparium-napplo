@@ -715,10 +715,11 @@ select.input, .meta-select { -webkit-appearance: none; appearance: none; backgro
 .wm-editor .toolbar { margin: 8px 0; }
 
 /* The timed replacements, one row per task (Lili 2026-12-01 "túl zsúfolt", acrobot's sample): a chip, "Szer · Medence", the "Kész" button and a row menu */
-.due-box { margin-top: 20px; background: var(--c-white); border: 1px solid var(--c-line); border-radius: var(--radius); padding: 14px 18px 12px; }
-.due-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.due-box { margin-top: 20px; background: var(--c-white); border: 1px solid var(--c-line); border-radius: var(--radius); padding: 0 18px 12px; overflow: hidden; }
+/* the header is a strong teal bar with light letters (Lili 2026-12-02 on #287: "a fejléc lehet feltűnőbb színű"), the palette's own primary */
+.due-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 -18px 6px; padding: 12px 18px; background: var(--c-primary); color: var(--c-white); }
 .due-head b { font-size: 18px; }
-.due-head span { color: var(--c-muted); font-size: 13px; }
+.due-head span { color: rgba(255, 255, 255, 0.88); font-size: 13px; }
 .due-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--c-line); }
 .due-chip { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; white-space: nowrap; min-width: 64px; text-align: center; }
 .due-chip-late { background: var(--c-error-soft); color: #b3261e; }
