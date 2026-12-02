@@ -24,9 +24,9 @@ import { useTr } from "./LangProvider";
 import { askReason, useReasonsOn } from "./ReasonSwitch";
 import { useLeaveWarning } from "./useLeaveWarning";
 
-type TickKind = "BACKWASH" | "BACKWASH_2" | "BACKWASH_3" | "TOPUP" | "WATER_CHANGE";
+type TickKind = "BACKWASH" | "BACKWASH_2" | "BACKWASH_3" | "TOPUP" | "TOPUP_SW" | "TOPUP_RO" | "WATER_CHANGE";
 // translated where shown (tr(TICK_TEXT[kind]))
-const TICK_TEXT: Record<TickKind, string> = { BACKWASH: "Visszamosás", BACKWASH_2: "Visszamosás", BACKWASH_3: "Visszamosás", TOPUP: "Rátöltés", WATER_CHANGE: "Vízcsere" };
+const TICK_TEXT: Record<TickKind, string> = { BACKWASH: "Visszamosás", BACKWASH_2: "Visszamosás", BACKWASH_3: "Visszamosás", TOPUP: "Rátöltés", TOPUP_SW: "Rátöltés", TOPUP_RO: "Rátöltés", WATER_CHANGE: "Vízcsere" };
 // Lili 2026-11-01 23:32 UTC: the Nagymedence's three sand filters, one tick each, a number beside it (HSZ1-3 in the Excel)
 const FILTER_TICKS: TickKind[] = ["BACKWASH", "BACKWASH_2", "BACKWASH_3"];
 
@@ -806,8 +806,21 @@ export function MeasurementGrid({
                                 {text}
                               </label>
                             );
+                            // Lili 2026-12-02: the top-up of the big pools' group is two ticks, SW and RO. A day that has the older single top-up
+                            // shows that one instead (it can be taken off, and then the two boxes are back): the old days stay as they were.
+                            const legacyTopup = !!grid.ticks[`${pool.id}:TOPUP`];
                             return kinds.map((kind) =>
-                              filters && FILTER_TICKS.includes(kind) ? (
+                              kind === "TOPUP_RO" ? null : kind === "TOPUP_SW" ? (
+                                legacyTopup ? (
+                                  box("TOPUP", tr(TICK_TEXT.TOPUP))
+                                ) : (
+                                  <span key="topup" className="pool-tick pool-tick-filters" role="group" aria-label={tr("Rátöltés, SW és RO")}>
+                                    {tr(TICK_TEXT.TOPUP)}
+                                    {box("TOPUP_SW", "SW", tr("Rátöltés, SW"))}
+                                    {box("TOPUP_RO", "RO", tr("Rátöltés, RO"))}
+                                  </span>
+                                )
+                              ) : filters && FILTER_TICKS.includes(kind) ? (
                                 kind === "BACKWASH" ? (
                                   <span key="filters" className="pool-tick pool-tick-filters" role="group" aria-label={tr("Visszamosás, homokszűrők")}>
                                     {tr(TICK_TEXT.BACKWASH)}
