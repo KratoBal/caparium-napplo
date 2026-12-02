@@ -22,6 +22,12 @@ export type TodoRow =
 const MEASURE_RANK = -3_000_000;
 const OVERDUE_RANK = -2_000_000;
 const OUT_RANK = 0.5;
+/**
+ * A chemical still in stock whose consumption is unknown (no daysLeft): nothing says how soon it runs out, so it goes after every row that has a
+ * day count, at the end of the stock rows (barracuda on #287: as 0 it went before a chemical already at zero). Finite, not Infinity: the sort
+ * subtracts two ranks, and Infinity - Infinity is NaN.
+ */
+const UNKNOWN_DAYS_RANK = Number.MAX_SAFE_INTEGER;
 
 const KIND_ORDER: Record<TodoKind, number> = { measure: 0, timed: 1, stock: 2 };
 
@@ -29,9 +35,9 @@ export function timedRank(state: DueItem["state"]): number {
   return state.kind === "OVERDUE" ? OVERDUE_RANK - state.daysLate : state.kind === "TODAY" ? 0 : state.daysLeft;
 }
 
-/** A chemical already at or below zero counts as out (ties go by name); otherwise the days it lasts. */
+/** A chemical already at or below zero counts as out (ties go by name); otherwise the days it lasts, and an unknown day count last. */
 export function stockRank(c: LowStock): number {
-  return c.level <= 0 ? OUT_RANK : (c.daysLeft ?? 0);
+  return c.level <= 0 ? OUT_RANK : (c.daysLeft ?? UNKNOWN_DAYS_RANK);
 }
 
 export function buildTodo(input: { missedPools: string[]; timed: DueItem[]; stock: LowStock[] }): TodoRow[] {

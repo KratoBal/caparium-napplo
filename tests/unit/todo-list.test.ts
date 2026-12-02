@@ -31,6 +31,14 @@ describe("timedRank and stockRank", () => {
     expect(stockRank(low("b", 0, null))).toBeLessThan(stockRank(low("c", 12, 1.5)));
     expect(stockRank(low("c", 12, 1.5))).toBeLessThan(stockRank(low("d", 30, 2.9)));
   });
+
+  // barracuda on #287: an unknown day count is not 0; a chemical in stock with no consumption figure goes after the ones that have one
+  it("a chemical in stock with an unknown day count ranks after one at zero and after one that lasts days", () => {
+    const unknown = stockRank(low("e", 40, null));
+    expect(stockRank(low("b", 0, null))).toBeLessThan(unknown);
+    expect(stockRank(low("d", 30, 2.9))).toBeLessThan(unknown);
+    expect(Number.isFinite(unknown)).toBe(true);
+  });
 });
 
 describe("buildTodo: one list, the most urgent first", () => {
@@ -50,6 +58,15 @@ describe("buildTodo: one list, the most urgent first", () => {
   it("a tie goes to the replacement before the chemical, then by name", () => {
     const rows = buildTodo({ missedPools: [], timed: [due("z", { kind: "COUNTDOWN", daysLeft: 2 })], stock: [low("Alfa", 5, 2)] });
     expect(keys(rows)).toEqual(["timed|z|p-z", "stock|Alfa|g"]);
+  });
+
+  it("the stock rows end with the unknown day counts, by name, and the order is stable with two of them", () => {
+    const rows = buildTodo({
+      missedPools: [],
+      timed: [due("c", { kind: "COUNTDOWN", daysLeft: 3 })],
+      stock: [low("Zöld", 20, null), low("Nulla", 0, null), low("Alga", 15, null), low("Szén", 8, 1.2)],
+    });
+    expect(keys(rows)).toEqual(["stock|Nulla|g", "stock|Szén|g", "timed|c|p-c", "stock|Alga|g", "stock|Zöld|g"]);
   });
 
   it("a chemical out is marked out; one that lasts is not", () => {
