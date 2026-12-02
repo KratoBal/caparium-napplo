@@ -18,10 +18,30 @@ test.beforeAll(() => {
   if (!PASSWORD) throw new Error("SEED_TEST_PASSWORD must be set for the e2e run");
 });
 
+// The chemicals a test made and has not yet made inactive. A test that fails midway (CI #289: "page.goto ... is interrupted by another
+// navigation") would leave its countdown on the home screen, and every later spec of the run failed on that row ("1 nap" where "2 nap" was
+// expected). The hook makes them inactive whatever happened, so one flake is one failure and not four.
+const toDeactivate: string[] = [];
+test.afterEach(async ({ page }) => {
+  for (const name of toDeactivate.splice(0)) {
+    try {
+      await page.goto("/adagolas");
+      const off = page.getByRole("button", { name: `${name}: inaktiválás` });
+      if ((await off.count()) > 0) {
+        await off.click();
+        await expect(page.getByText("Inaktiválva.")).toBeVisible();
+      }
+    } catch {
+      // the test's own failure is the one that counts
+    }
+  }
+});
+
 test("a timed chemical: the dosing's own interval, the home countdown and the check-off as a dosing", async ({ page }, info) => {
   // a name of its own per project and attempt: the chemical stays in the database, and is made inactive at the end so the home screen of the
   // specs after this one carries no countdown
   const name = `Idozitett szen ${info.project.name} ${info.retry} ${Date.now() % 100000}`;
+  toDeactivate.push(name);
   await login(page, "teszt.admin");
   await page.goto("/adagolas");
 
@@ -62,6 +82,8 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
   // 4. the check-off is a dosing: who, when, how much, in the log as a second row
   await item.getByTestId("due-checkoff").click();
   await expect(page.getByTestId("notice-timed").getByRole("status")).toHaveText("Kipipálva: az adagolás rögzítve, a készletből levonva.");
+  // the check-off refreshes the page by itself: a goto while that refresh runs is "interrupted by another navigation" (CI #289, 2026-12-02)
+  await page.waitForLoadState("networkidle");
   await page.goto("/adagolas");
   await expect(log.getByRole("row").filter({ hasText: name })).toHaveCount(2);
   await expect(log.getByRole("row").filter({ hasText: name }).first()).toContainText("7 g");
@@ -83,6 +105,7 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
   await row.getByTestId("due-not-in-use").click();
   await expect(page.getByTestId("notice-timed").getByRole("status")).toHaveText("Rendben: erre a párra nem jelzünk több cserét.");
   await expect(page.locator('[data-testid^="due-"]').filter({ hasText: name })).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
   await page.goto("/adagolas");
   const back = page.getByTestId("dosing-form");
   await back.getByLabel("Medence", { exact: true }).selectOption({ label: "Sózó" });
@@ -90,6 +113,7 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
   await expect(back.getByTestId("dosing-not-in-use")).toContainText("Itt már nem használjuk: erre a párra nem jelzünk cserét.");
   await back.getByTestId("not-in-use-toggle").click();
   await expect(back.getByTestId("dosing-not-in-use")).toContainText("Ennél a medencénél a csere jelzése él.");
+  await page.waitForLoadState("networkidle");
   await page.goto("/adagolas");
   await expect(page.locator('[data-testid^="due-"]').filter({ hasText: name })).toHaveCount(1);
   await page.goto("/adagolas");
@@ -106,6 +130,7 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
 // "+N további". Four pairs of one chemical, dosed 12, 7, 5 and 4 days ago with a 7 day interval: late by 5 days, today, due in 2 days, due in 3 days.
 test("the home list shows the three most urgent rows and the rest under + N további", async ({ page }, info) => {
   const name = `Soros szen ${info.project.name} ${info.retry} ${Date.now() % 100000}`;
+  toDeactivate.push(name);
   await login(page, "teszt.admin");
   await page.goto("/adagolas");
   const fresh = page.getByTestId("new-chemical");

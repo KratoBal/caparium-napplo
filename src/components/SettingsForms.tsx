@@ -81,7 +81,8 @@ export function ReferenceRow(p: {
   const { msg, busy, save } = useSave();
   const reasonsOn = useReasonsOn();
   const label = p.pool ? `${p.pool.name} ${p.name}` : p.name;
-  // an inherited range has no own version to correct: the first save of a pool is always a change
+  // an inherited range has no own version yet: the first save of a pool is a change by default (from now on), and a correction
+  // starts the pool's own band from the beginning, moving the pool's earlier measurements to it (Lili 2026-12-02)
   const inherited = p.pool?.inherited ?? false;
   return (
     <tr data-testid={p.pool ? `ref-${p.pool.name}-${p.name}` : `ref-${p.name}`}>
@@ -94,10 +95,10 @@ export function ReferenceRow(p: {
       <td>{p.unit}</td>
       <td><input className="input small" aria-label={tr("{label} minimum", { label })} inputMode="decimal" value={min} onChange={(e) => setMin(e.target.value)} /></td>
       <td><input className="input small" aria-label={tr("{label} maximum", { label })} inputMode="decimal" value={max} onChange={(e) => setMax(e.target.value)} /></td>
-      <td>{inherited ? <span className="hint">{tr("Változás (mostantól)")}</span> : <ModeSelect id={label} value={mode} onChange={setMode} />}</td>
-      {reasonsOn && <td><input className="input" aria-label={tr("{label} indoklás", { label })} placeholder={mode === "correction" && !inherited ? tr("indoklás (kötelező)") : tr("indoklás")} value={reason} onChange={(e) => setReason(e.target.value)} /></td>}
+      <td><ModeSelect id={label} value={mode} onChange={setMode} /></td>
+      {reasonsOn && <td><input className="input" aria-label={tr("{label} indoklás", { label })} placeholder={mode === "correction" ? tr("indoklás (kötelező)") : tr("indoklás")} value={reason} onChange={(e) => setReason(e.target.value)} /></td>}
       <td>
-        <button className="btn" type="button" disabled={busy} onClick={() => void save("/api/admin/reference", "POST", { parameterId: p.parameterId, ...(p.pool ? { poolId: p.pool.id } : {}), min: min || null, max: max || null, mode: inherited ? "change" : mode, ...(reason.trim() ? { reason: reason.trim() } : {}) })}>
+        <button className="btn" type="button" disabled={busy} onClick={() => void save("/api/admin/reference", "POST", { parameterId: p.parameterId, ...(p.pool ? { poolId: p.pool.id } : {}), min: min || null, max: max || null, mode, ...(reason.trim() ? { reason: reason.trim() } : {}) })}>
           {tr("Mentés")}
         </button>{" "}
         <Msg msg={msg} />
