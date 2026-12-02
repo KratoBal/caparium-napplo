@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { MonthlyZimsRecipient, NewMeasurementForm, NewPoolForm, NewUserForm, PoolList, PoolSystemForm, PoolVolumeForm, SaveReminderSwitch, SheetColorForm, UserRow, WaterReportRecipient } from "@/components/SettingsForms";
 import { IconForm } from "@/components/FeedingForms";
 import { FridgeSettings } from "@/components/FridgeSettings";
+import { ReferenceAdopt } from "@/components/ReferenceAdopt";
 import { WaterMeasurements } from "@/components/WaterMeasurements";
 import { SettingsCard } from "@/components/SettingsCard";
 import { Shell } from "@/components/Shell";
@@ -12,6 +13,7 @@ import { pageTr } from "@/lib/i18n/server";
 import { getSetting, moduleLevel, pickValid, validAt } from "@/lib/master";
 import { listFridges } from "@/lib/fridges";
 import { listMeasurementTypes } from "@/lib/measurement-types";
+import { adoptRows } from "@/lib/reference-adopt-view";
 import { reasonsRequired } from "@/lib/reasons";
 import { saveReminderOn } from "@/lib/save-reminder-setting";
 import { poolCovers, poolInUse, poolPeriodView } from "@/lib/pool-periods";
@@ -51,6 +53,7 @@ export default async function SettingsPage() {
   ]);
   // point 9: the units a water value is measured in, and each group with its pools today
   const measurementTypes = await listMeasurementTypes(now);
+  const adopt = await adoptRows(now);
   const [measureUnits, groupPools] = await Promise.all([
     prisma.unit.findMany({ where: { active: true, dimension: { notIn: ["MASS", "COUNT", "VOLUME"] } }, orderBy: { symbol: "asc" } }),
     prisma.measurementGroup.findMany({
@@ -66,6 +69,7 @@ export default async function SettingsPage() {
       <SettingsCard id="vizmeresek" title={tr("Vízmérések")} testId="water-measurements-card">
         <p className="hint">{tr("Mérésenként egy sor; a Szerkesztés alatt a név (attól a naptól), a tizedesjegy és a hihető tartomány, a referenciák (közös és medencénkénti), a mérőeszköz-átváltás, a lezárás és a mértékegység váltása. Törlés nincs: a lezárt mérés régi értékei megmaradnak.")}</p>
         <WaterMeasurements rows={measurementTypes} units={measureUnits.map((u) => ({ id: u.id, symbol: u.symbol }))} today={businessDayOf(now)} reasons={reasons} />
+        <ReferenceAdopt rows={adopt} />
         <div data-testid="new-measurement-card">
           <h3 style={{ marginTop: 20 }}>{tr("Új mérés")}</h3>
           <p className="hint">{tr("Új vízérték mérésének kezdete (például nitrit vagy oldott oxigén): a kiválasztott napi vagy heti táblába új oszlop kerül, amely csak a bejelölt medencékben tölthető ki, a megadott naptól; a többi medencében kötőjel áll. A hihető tartományon kívüli értéknél a tábla rákérdez, a referencián kívülit pirossal jelzi. A ZIMS-név és -mértékegység betűre úgy kell, ahogy a ZIMS várja.")}</p>
