@@ -1,7 +1,7 @@
 // A pool's FIRST own reference range as a correction (Lili 2026-12-02, acrobot 64751/64753): the pool's earlier measurements, bound
-// to the common range, move to it; the one-off repair does the same for the rows saved the wrong way before. NO3 is no other
-// integration spec's parameter, and 2033-04 no other spec's month: a range valid from the beginning of the history would
-// otherwise judge another file's measurements in the shared database.
+// to the common range, move to it; the one-off repair does the same for the rows saved the wrong way before. The pools of NO3 here
+// (Kis, Karantén, Ragadozós, Inkubátor) are no other spec's, and 2033-04 is no other spec's month: a range valid from the beginning
+// of the history would otherwise judge another file's measurements in the shared database (water-mail sets Nagymedence's NO3 range).
 import { beforeAll, describe, expect, it } from "vitest";
 import { setReference } from "@/lib/admin";
 import { prisma } from "@/lib/db";
@@ -31,30 +31,30 @@ const common = () => prisma.referenceRange.findFirstOrThrow({ where: { parameter
 
 describe("a first own range as a correction", () => {
   it("starts at the beginning of the history and takes the pool's earlier measurements over; another pool keeps the common band", async () => {
-    const before = await weekly("NAGY", "8,5", "2033-04-05T09:00");
-    const otherPool = await weekly("KIS", "8,5", "2033-04-05T09:05");
+    const before = await weekly("KIS", "8,5", "2033-04-05T09:00");
+    const otherPool = await weekly("KORALLOS", "8,5", "2033-04-05T09:05");
     const c = await common();
     expect(await boundTo(before.measurement.id)).toBe(c.id);
-    const first = await cell("NAGY", "2033-04-05");
+    const first = await cell("KIS", "2033-04-05");
     expect(first.range).toMatchObject({ min: c.min?.toString() ?? null, max: c.max?.toString() });
 
-    const saved = (await setReference(f.admin, { requestId: rid(), parameterId: f.param("NO3"), poolId: f.pool("NAGY"), min: null, max: "100", mode: "correction", reason: "elírás: a medence saját határa" }, cest("2033-04-06T10:00"))) as { id: string; measurementsMoved: number };
+    const saved = (await setReference(f.admin, { requestId: rid(), parameterId: f.param("NO3"), poolId: f.pool("KIS"), min: null, max: "100", mode: "correction", reason: "elírás: a medence saját határa" }, cest("2033-04-06T10:00"))) as { id: string; measurementsMoved: number };
     expect(saved.measurementsMoved).toBe(1);
     const own = await prisma.referenceRange.findUniqueOrThrow({ where: { id: saved.id } });
-    expect([own.poolId, own.max?.toString(), own.validFrom.toISOString(), own.validTo]).toEqual([f.pool("NAGY"), "100", RANGE_HISTORY_START.toISOString(), null]);
+    expect([own.poolId, own.max?.toString(), own.validFrom.toISOString(), own.validTo]).toEqual([f.pool("KIS"), "100", RANGE_HISTORY_START.toISOString(), null]);
     expect(await boundTo(before.measurement.id)).toBe(own.id);
     expect(await boundTo(otherPool.measurement.id)).toBe(c.id);
     // the earlier measurement is judged by the pool's own band now: 8,5 is far inside ≤ 100 (it was out of ≤ common before)
-    const after = await cell("NAGY", "2033-04-05");
+    const after = await cell("KIS", "2033-04-05");
     expect(after.range).toMatchObject({ max: "100" });
     expect(after.reference).toBe("IN_RANGE");
-    expect((await cell("KIS", "2033-04-05")).range).toMatchObject({ max: c.max?.toString() });
+    expect((await cell("KORALLOS", "2033-04-05")).range).toMatchObject({ max: c.max?.toString() });
     // the audit names the row, the new start and how many measurements moved
     const audit = await prisma.auditEntry.findFirstOrThrow({ where: { entityId: own.id, action: "MASTER_CORRECTION" } });
     expect(audit.changes).toMatchObject({ max: { after: "100" }, measurementsMoved: { after: 1 } });
     expect(audit.reason).toBe("elírás: a medence saját határa");
     // a later measurement in the pool takes the own band as well
-    const later = await weekly("NAGY", "9", "2033-04-07T09:00");
+    const later = await weekly("KIS", "9", "2033-04-07T09:00");
     expect(await boundTo(later.measurement.id)).toBe(own.id);
   });
 
@@ -96,18 +96,18 @@ describe("the one-off repair for the rows saved a change and then corrected", ()
 
   it("does not list an own range that was only changed (no correction), an old one, or a pool with an earlier own range", async () => {
     const since = new Date(Date.now() - 5 * 60_000);
-    await weekly("KIS", "7", "2033-04-12T10:00");
-    await setReference(f.admin, { requestId: rid(), parameterId: f.param("NO3"), poolId: f.pool("KIS"), min: null, max: "30", mode: "change" }, cest("2033-04-06T15:00"));
-    const row = await prisma.referenceRange.findFirstOrThrow({ where: { parameterId: f.param("NO3"), poolId: f.pool("KIS"), validTo: null } });
+    await weekly("INKUBATOR", "7", "2033-04-12T10:00");
+    await setReference(f.admin, { requestId: rid(), parameterId: f.param("NO3"), poolId: f.pool("INKUBATOR"), min: null, max: "30", mode: "change" }, cest("2033-04-06T15:00"));
+    const row = await prisma.referenceRange.findFirstOrThrow({ where: { parameterId: f.param("NO3"), poolId: f.pool("INKUBATOR"), validTo: null } });
     // a change only: the saver did not ask for the past
     expect((await adoptCandidates(prisma, since)).some((x) => x.rangeId === row.id)).toBe(false);
     // a correction on a row made long before `since` is none of this repair's business either
-    await setReference(f.admin, { requestId: rid(), parameterId: f.param("NO3"), poolId: f.pool("KIS"), min: null, max: "31", mode: "correction", reason: "elírás" }, cest("2033-04-06T15:10"));
+    await setReference(f.admin, { requestId: rid(), parameterId: f.param("NO3"), poolId: f.pool("INKUBATOR"), min: null, max: "31", mode: "correction", reason: "elírás" }, cest("2033-04-06T15:10"));
     expect((await adoptCandidates(prisma, new Date(Date.now() + 60_000))).some((x) => x.rangeId === row.id)).toBe(false);
     // ... and an own row that has an earlier sibling (a change after a change) overlaps nothing it could adopt
-    await setReference(f.admin, { requestId: rid(), parameterId: f.param("NO3"), poolId: f.pool("KIS"), min: null, max: "32", mode: "change" }, cest("2033-04-06T16:00"));
-    await setReference(f.admin, { requestId: rid(), parameterId: f.param("NO3"), poolId: f.pool("KIS"), min: null, max: "33", mode: "correction", reason: "elírás" }, cest("2033-04-06T16:10"));
-    const open = await prisma.referenceRange.findFirstOrThrow({ where: { parameterId: f.param("NO3"), poolId: f.pool("KIS"), validTo: null } });
+    await setReference(f.admin, { requestId: rid(), parameterId: f.param("NO3"), poolId: f.pool("INKUBATOR"), min: null, max: "32", mode: "change" }, cest("2033-04-06T16:00"));
+    await setReference(f.admin, { requestId: rid(), parameterId: f.param("NO3"), poolId: f.pool("INKUBATOR"), min: null, max: "33", mode: "correction", reason: "elírás" }, cest("2033-04-06T16:10"));
+    const open = await prisma.referenceRange.findFirstOrThrow({ where: { parameterId: f.param("NO3"), poolId: f.pool("INKUBATOR"), validTo: null } });
     expect((await adoptCandidates(prisma, since)).some((x) => x.rangeId === open.id)).toBe(false);
   });
 });
