@@ -1512,6 +1512,8 @@ test("a pool's own band and volume in the settings; the chemical calculator unde
 
   const ca = (await openMeasurement(page, "Ca (ppm)")).getByTestId(`ref-${pool}-Ca`);
   await expect(ca, "a pool without its own range shows the common one").toContainText("a közös érték");
+  // the kind of the change is offered on the inherited row too (Lili 2026-12-02): "Változás (mostantól)" by default, "Helyesbítés" starts the band from the beginning
+  await expect(ca.getByLabel("A módosítás fajtája")).toHaveValue("change");
   await ca.getByLabel(`${pool} Ca minimum`).fill("400");
   await ca.getByLabel(`${pool} Ca maximum`).fill("440");
   // the pool's first own range: after the save the page refreshes, and the Mértékegység váltása form below it gains a row for the

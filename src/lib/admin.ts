@@ -13,6 +13,7 @@ import { dayBounds } from "./feeding";
 import { emojiField } from "./icons";
 import { FIRST_NAME_FROM, moduleLevel, validAt } from "./master";
 import { requireReason } from "./reasons";
+import { adoptFromTheStart, RANGE_HISTORY_START } from "./reference-adopt";
 import type { Actor } from "./measurements";
 import { poolIsOn, switchPool } from "./pool-periods";
 import { issueResetToken, RESET_LINK_TTL_MS, RESET_PATH } from "./password-reset";
@@ -90,6 +91,21 @@ export async function setReference(actor: Actor, input: ReferenceInput, now = ne
     const current = await tx.referenceRange.findFirst({ where: { parameterId: param.id, poolId, ...validAt(now) } });
     const before = current ? { min: current.min?.toString() ?? null, max: current.max?.toString() ?? null } : null;
     if (input.mode === "correction") {
+      if (!current && poolId && !(await tx.referenceRange.findFirst({ where: { parameterId: param.id, poolId } }))) {
+        // the pool still follows the common range: its FIRST own range as a correction ("Helyesbítés", Lili 2026-12-02) is the
+        // pool's band from the beginning of the history, and the pool's earlier measurements move to it (`adoptFromTheStart`)
+        const created = await tx.referenceRange.create({
+          data: { parameterId: param.id, poolId, min, max, unitId: param.unitId, validFrom: RANGE_HISTORY_START, createdById: actor.id },
+        });
+        const { moved } = await adoptFromTheStart(tx, {
+          range: created,
+          actorId: actor.id,
+          reason: input.reason ?? null,
+          requestId: input.requestId,
+          changes: diffFields(null, { poolId, min, max }),
+        });
+        return { replayed: false, id: created.id, measurementsMoved: moved };
+      }
       if (!current) throw new AppError(409, "NO_CURRENT", "Nincs érvényes referencia, amit helyesbíteni lehetne.");
       await tx.referenceRange.update({ where: { id: current.id }, data: { min, max } });
       await writeAudit(tx, {

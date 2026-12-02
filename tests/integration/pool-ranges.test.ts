@@ -59,8 +59,7 @@ describe("the reference band per pool", () => {
     expect(grid!.currentRanges[`${f.pool("NAGY")}:${f.param("PO4")}`]).toMatchObject({ max: common.max?.toString() });
   });
 
-  it("a correction acts on the pool's OWN range only; without one there is nothing to correct; the audit names it", async () => {
-    expect(await code(setReference(f.admin, { requestId: rid(), parameterId: f.param("CA"), poolId: f.pool("INKUBATOR"), min: "1", max: "2", mode: "correction", reason: "elírás" }, cest("2027-08-03T10:00")))).toBe("NO_CURRENT");
+  it("a correction acts on the pool's OWN range only; the audit names it (a first own range as a correction: pool-range-retro.test.ts)", async () => {
     const r = await setReference(f.admin, { requestId: rid(), parameterId: f.param("KH"), poolId: f.pool("INKUBATOR"), min: "9", max: "10,5", mode: "correction", reason: "elírás a maximumban" }, cest("2027-08-03T10:00"));
     const row = await prisma.referenceRange.findUniqueOrThrow({ where: { id: (r as { id: string }).id } });
     expect([row.poolId, row.max?.toString()]).toEqual([f.pool("INKUBATOR"), "10.5"]);
