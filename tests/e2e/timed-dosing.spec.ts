@@ -51,8 +51,9 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
   const log = page.getByTestId("dosing-log");
   await expect(log.getByRole("row").filter({ hasText: name })).toHaveCount(1);
 
-  // 3. the home screen counts down for this chemical in this pool, and offers the check-off with the last amount
-  await page.goto("/");
+  // 3. the timed list counts down for this chemical in this pool, and offers the check-off with the last amount (the dosing page's list holds
+  // only the timed rows; the home list is the merged one and capped at three rows)
+  await page.goto("/adagolas");
   const item = page.locator('[data-testid^="due-"]').filter({ hasText: name });
   await expect(item).toContainText("Sózó");
   await expect(item.getByTestId("due-state")).toHaveText("1 nap");
@@ -73,7 +74,7 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
 
   // 6. "Itt már nem használjuk" straight from the home row (review of #284): the pair leaves the list, the dosing page offers the way back
   await expect(again.getByTestId("dosing-not-in-use")).toContainText("Ennél a medencénél a csere jelzése él.");
-  await page.goto("/");
+  await page.goto("/adagolas");
   const row = page.locator('[data-testid^="due-"]').filter({ hasText: name });
   await expect(row).toHaveCount(1);
   page.once("dialog", (d) => void d.accept());
@@ -89,7 +90,7 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
   await expect(back.getByTestId("dosing-not-in-use")).toContainText("Itt már nem használjuk: erre a párra nem jelzünk cserét.");
   await back.getByTestId("not-in-use-toggle").click();
   await expect(back.getByTestId("dosing-not-in-use")).toContainText("Ennél a medencénél a csere jelzése él.");
-  await page.goto("/");
+  await page.goto("/adagolas");
   await expect(page.locator('[data-testid^="due-"]').filter({ hasText: name })).toHaveCount(1);
   await page.goto("/adagolas");
 
@@ -97,7 +98,7 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
   await page.getByRole("button", { name: `${name}: inaktiválás` }).click();
   // wait for the save: a navigation right after the click can cancel it, and the chemical stays active for the specs after this one
   await expect(page.getByText("Inaktiválva.")).toBeVisible();
-  await page.goto("/");
+  await page.goto("/adagolas");
   await expect(page.locator('[data-testid^="due-"]').filter({ hasText: name })).toHaveCount(0);
 });
 
@@ -134,7 +135,7 @@ test("the home list shows the three most urgent rows and the rest under + N tov�
     await expect(form.getByRole("status").first()).toHaveText("Adagolás mentve.");
   }
 
-  await page.goto("/");
+  await page.goto("/adagolas");
   const box = page.getByTestId("notice-timed");
   const rows = box.locator('[data-testid^="due-"][data-late]');
   // three rows, the most urgent first: late by 5 days, today, then the nearest (due in 2 days); the fourth is behind the link
@@ -145,7 +146,7 @@ test("the home list shows the three most urgent rows and the rest under + N tov�
   await expect(rows.nth(1).getByTestId("due-state")).toHaveText("Ma");
   await expect(rows.nth(2).getByTestId("due-state")).toHaveText("2 nap");
   const more = box.getByTestId("due-more-rows");
-  await expect(more).toHaveText("+ 1 további ▾");
+  await expect(more).toHaveText("+ 1 további (1 csere) ▾");
   await more.click();
   await expect(rows).toHaveCount(4);
   await expect(rows.nth(3).getByTestId("due-state")).toHaveText("3 nap");
@@ -161,6 +162,36 @@ test("the home list shows the three most urgent rows and the rest under + N tov�
   await expect(rows.nth(0).getByTestId("due-not-in-use")).toHaveCount(0);
 
   // cleanup: inactive, so the later specs' home screen has no countdown
+  await page.goto("/adagolas");
+  await page.getByRole("button", { name: `${name}: inaktiválás` }).click();
+  await expect(page.getByText("Inaktiválva.")).toBeVisible();
+});
+
+// Lili 2026-12-02 ("a felette levő figyelmeztető ablakra is"): the home list is ONE list of what waits today: a chemical at zero stands in it as a "Fogyóban"
+// row with its own "Készlet" link, beside the timed replacements and the missed measurement (the order is measured in tests/unit/todo-list.test.ts).
+test("the home list is one box: a chemical at zero is a row with the Készlet link", async ({ page }, info) => {
+  const name = `Aaa fogyo ${info.project.name} ${info.retry} ${Date.now() % 100000}`;
+  await login(page, "teszt.admin");
+  await page.goto("/adagolas");
+  const fresh = page.getByTestId("new-chemical");
+  await fresh.getByLabel("Új vegyszer neve").fill(name);
+  await fresh.getByLabel("Készlet egysége").selectOption({ label: "g" });
+  await fresh.getByRole("button", { name: "Felvétel" }).click();
+  await expect(fresh.getByRole("status")).toHaveText("Vegyszer felvéve.");
+
+  await page.goto("/");
+  const box = page.getByTestId("notice-timed");
+  await expect(box.getByText("Mai teendők", { exact: true })).toBeVisible();
+  // the cap is three rows: open the rest when there is one
+  const more = box.getByTestId("due-more-rows");
+  if (await more.count()) await more.click();
+  const row = box.getByTestId("todo-stock").filter({ hasText: name });
+  await expect(row).toHaveCount(1);
+  await expect(row).toHaveAttribute("data-out", "1");
+  await expect(row).toContainText("Elfogyott");
+  await expect(row.getByRole("link", { name: "Készlet" })).toHaveAttribute("href", "/adagolas");
+
+  // cleanup: inactive, so the later specs' home list has no row of it
   await page.goto("/adagolas");
   await page.getByRole("button", { name: `${name}: inaktiválás` }).click();
   await expect(page.getByText("Inaktiválva.")).toBeVisible();

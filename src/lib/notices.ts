@@ -9,8 +9,9 @@ import { stockLevels } from "./dosing";
 import { pickValid, validAt } from "./master";
 import { businessDayOf, dayToDate, localTimeOf } from "./time";
 
-export const MEASUREMENT_DEADLINE = "14:00";
-export const RUN_OUT_DAYS = 3;
+import { MEASUREMENT_DEADLINE, RUN_OUT_DAYS } from "./notices-constants";
+
+export { MEASUREMENT_DEADLINE, RUN_OUT_DAYS };
 
 /** JAV-07: the pools of the daily groups not measured today, once the deadline has passed. */
 export async function missedMeasurements(now = new Date()) {
