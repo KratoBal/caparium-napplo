@@ -1,7 +1,7 @@
 // Named feeding lists (Lili 2026-10-26, Caparium channel msg 1564356412946124921, item 1; Balázs "Mehet" 1564357004217159823):
 // an admin composes them, a user applies one to the day: the day's selection becomes the list, except that an animal with a
 // record that day is never taken off by a list.
-// Days in November 2032, a month no other spec uses (the shared database). It was November 2027 until 2026-12-02: feed-order.test.ts also
+// Days in November 2032, a month no other spec uses (the shared database); every test that asks about a day builds that day itself (no test relies on what another left). It was November 2027 until 2026-12-02: feed-order.test.ts also
 // keys animals and feeds in on 2027-11-08, so whenever that file ran first (any shuffled order) this spec found one animal ticked and
 // "added" came out 1 where 2 was expected. 2032-11-08 is a Monday as 2027-11-08 was.
 import { beforeAll, describe, expect, it } from "vitest";
@@ -90,22 +90,31 @@ describe("picking a list: the day's selection becomes that list; no list takes e
     expect(await applyFeedingList(f.aq1, { requestId: rid(), day: monday, listId: list }, at(monday, "08:05"))).toMatchObject({ added: 0, removed: 0 });
   });
 
+  // Each test below builds the day it asks about itself: they used to run one after another on the same Monday (the second found what the
+  // first left, the third what the second left), so a shuffled order (--sequence.shuffle.tests) turned one of them red. Own day each.
   it("a second list REPLACES the first (it does not pile up), and what a person ticks by hand after the pick stays", async () => {
+    const day = "2032-11-16";
+    const first = await mk("Első lista", ["Teszt Egy", "Teszt Kettő"], ["Teszt hal"]);
+    await applyFeedingList(f.aq1, { requestId: rid(), day, listId: first }, at(day, "08:00"));
+    expect(await selected(day)).toEqual(["Teszt Egy", "Teszt Kettő"]);
     const other = await mk("Másik lista", ["Teszt Három"], ["Teszt kagyló"]);
-    const r = await applyFeedingList(f.aq1, { requestId: rid(), day: monday, listId: other }, at(monday, "08:10"));
+    const r = await applyFeedingList(f.aq1, { requestId: rid(), day, listId: other }, at(day, "08:10"));
     expect(r).toMatchObject({ added: 1, removed: 2, feeds: 1 });
-    expect(await selected(monday)).toEqual(["Teszt Három"]);
-    expect(await dayFeedIds(monday)).toEqual([feed["Teszt kagyló"]]);
+    expect(await selected(day)).toEqual(["Teszt Három"]);
+    expect(await dayFeedIds(day)).toEqual([feed["Teszt kagyló"]]);
     // by hand afterwards: free
-    await setSelection(f.aq1, { requestId: rid(), day: monday, animalIds: [a["Teszt Négy"]], selected: true }, at(monday, "08:15"));
-    expect(await selected(monday)).toEqual(["Teszt Négy", "Teszt Három"].sort());
+    await setSelection(f.aq1, { requestId: rid(), day, animalIds: [a["Teszt Négy"]], selected: true }, at(day, "08:15"));
+    expect(await selected(day)).toEqual(["Teszt Négy", "Teszt Három"].sort());
   });
 
   it("no list (the switch off) takes the whole selection and the day's feeds off", async () => {
-    const r = await applyFeedingList(f.aq1, { requestId: rid(), day: monday, listId: null }, at(monday, "08:20"));
+    const day = "2032-11-17";
+    await setSelection(f.aq1, { requestId: rid(), day, animalIds: [a["Teszt Három"], a["Teszt Négy"]], selected: true }, at(day, "07:50"));
+    await setDayFeeds(f.aq1, { requestId: rid(), day, feedIds: [feed["Teszt kagyló"]] }, at(day, "07:51"));
+    const r = await applyFeedingList(f.aq1, { requestId: rid(), day, listId: null }, at(day, "08:20"));
     expect(r).toMatchObject({ name: null, added: 0, removed: 2, feeds: 0 });
-    expect(await selected(monday)).toEqual([]);
-    expect(await dayFeedIds(monday)).toEqual([]);
+    expect(await selected(day)).toEqual([]);
+    expect(await dayFeedIds(day)).toEqual([]);
   });
 
   // the 10-21 loss (Lili 2026-10-28, msg 1565150977861095475; acrobot 37935, 37938): a list operation never takes off an
