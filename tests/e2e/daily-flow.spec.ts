@@ -2429,13 +2429,13 @@ test("the feeding timetable is the admin's: an aquarist has no entry, is sent aw
 
 // Lili 2026-10-29 (task caparium-lili-nagyobb-m, item 8): the small ticks under the pool's name on the daily measurement.
 // Each layout works its own group; the tick saves on its click, apart from the Mentés button, and is put back off at the end.
-// Lili 2026-11-01 23:30-23:32 UTC: "Rátöltés" first, and the Nagymedence's backwash is three ticks, its sand filters 1, 2, 3.
+// Lili 2026-11-01 23:30-23:32 UTC: "Rátöltés" first (two ticks, SW and RO, since 2026-12-02), and the Nagymedence's backwash is three ticks, its sand filters 1, 2, 3.
 test("daily measurement: the pool ticks save on their own and survive a reload; the Nagymedence has its three sand filters, the small tanks one", async ({ page }, info) => {
   const p = plan(info.project.name);
   const kinds =
     info.project.name === "tablet"
       ? [["WATER_CHANGE", "Vízcsere"]]
-      : [["TOPUP", "Rátöltés"], ["BACKWASH", "Visszamosás, 1. homokszűrő"], ["BACKWASH_2", "Visszamosás, 2. homokszűrő"], ["BACKWASH_3", "Visszamosás, 3. homokszűrő"]];
+      : [["TOPUP_SW", "Rátöltés, SW"], ["TOPUP_RO", "Rátöltés, RO"], ["BACKWASH", "Visszamosás, 1. homokszűrő"], ["BACKWASH_2", "Visszamosás, 2. homokszűrő"], ["BACKWASH_3", "Visszamosás, 3. homokszűrő"]];
   const other = info.project.name === "tablet" ? "Visszamosás" : "Vízcsere";
   await login(page, "teszt.akvarista1");
   await page.getByRole("link", { name: "Napi vízmérés", exact: true }).first().click();
@@ -2445,9 +2445,9 @@ test("daily measurement: the pool ticks save on their own and survive a reload; 
   await expect(row.getByLabel(other, { exact: true })).toHaveCount(0);
   for (const [kind, label] of kinds) await expect(row.getByLabel(label, { exact: true }), label).toHaveAttribute("data-testid", `tick-${p.pool}-${kind}`);
   if (info.project.name !== "tablet") {
-    // the word once, then the three numbers; "Rátöltés" before it
+    // the word once, then SW and RO (Lili 2026-12-02); then the backwash word once, then the three numbers
     const text = (await row.locator(".pool-ticks").innerText()).replace(/\s+/g, " ").trim();
-    expect(text).toBe("Rátöltés Visszamosás 1 2 3");
+    expect(text).toBe("Rátöltés SW RO Visszamosás 1 2 3");
   }
   // The box ticks at once and the save goes after it (MeasurementGrid.tsx), so each change waits for its own saved answer
   // before the reload: a reload in flight cancelled the save, and the tablet run failed on it (#138, CI 41049678125).

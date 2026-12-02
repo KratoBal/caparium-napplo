@@ -10,7 +10,7 @@ import { adhocIds } from "../adhoc";
 import { prisma } from "../db";
 import { canonicalDecimal } from "../decimal";
 import { nameAt, pickValid } from "../master";
-import { hasThreeFilters, TICK_COLUMNS } from "../pool-ticks";
+import { hasThreeFilters, TICK_COLUMNS, TICK_MARK } from "../pool-ticks";
 import { evaluateReference } from "../reference";
 import { BUSINESS_TZ, dateToDay, dayToDate, formatDay, resolveLocalDateTime, wallClock } from "../time";
 
@@ -19,7 +19,7 @@ export const TEMPLATE_HEADER = ["Dátum", "Idő", "Akvárium", "Vízparaméter",
 // Lili 2026-11-01 22:35 UTC: the dilution is a factor now; the value before it stands beside it (the ZIMS takes the result only)
 export const EXTRA_HEADER = ["Hígítás", "RO/SW", "Hígítás előtti érték"];
 // Lili 2026-10-29 (task caparium-lili-nagyobb-m, item 8): after the last column, one column per pool tick; "volt" where it
-// was ticked. A plain Excel fact, not part of the ZIMS export. On the FIRST row of the pool and the day, once. Lili
+// was ticked ("SW", "RO" or "SW, RO" in the Rátöltés column, Lili 2026-12-02). A plain Excel fact, not part of the ZIMS export. On the FIRST row of the pool and the day, once. Lili
 // 2026-11-01 23:30-23:32 UTC: "Rátöltés" first, and the Nagymedence's three sand filters as HSZ1-HSZ3 (src/lib/pool-ticks.ts).
 export const TICK_HEADER = TICK_COLUMNS.map((c) => c.header);
 // Lili 2026-11-28 (msg 1576161113614057503): an ad-hoc pool's measurement (src/lib/adhoc.ts) is on its day like any other,
@@ -135,12 +135,14 @@ export async function buildWaterWorkbook(f: ExcelFilter): Promise<{ buffer: Buff
       m.dilution ?? "",
       m.diluentWater ?? "",
       m.baseValue === null ? "" : Number(canonicalDecimal(m.baseValue)),
-      ...TICK_COLUMNS.map(({ kind, filters }) => {
+      ...TICK_COLUMNS.map(({ kinds, filters }) => {
         if (filters !== null && filters !== hasThreeFilters(m.pool.code)) return "";
-        const key = `${m.poolId}:${dateToDay(m.businessDay)}:${kind}`;
-        if (!tickAt.has(key) || tickShown.has(key)) return "";
+        // once per pool, day and column, on the first row; the cell names every kind that is on ("SW, RO")
+        const key = `${m.poolId}:${dateToDay(m.businessDay)}:${kinds[0]}`;
+        const on = kinds.filter((k) => tickAt.has(`${m.poolId}:${dateToDay(m.businessDay)}:${k}`));
+        if (on.length === 0 || tickShown.has(key)) return "";
         tickShown.add(key);
-        return "volt";
+        return [...new Set(on.map((k) => TICK_MARK[k]))].join(", ");
       }),
       adhoc.has(m.id) ? "igen" : "",
     ];
