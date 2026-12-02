@@ -13,7 +13,7 @@ import { dayBounds } from "./feeding";
 import { emojiField } from "./icons";
 import { FIRST_NAME_FROM, moduleLevel, validAt } from "./master";
 import { requireReason } from "./reasons";
-import { adoptFromTheStart, RANGE_HISTORY_START } from "./reference-adopt";
+import { ADOPT_SINCE, adoptableCount, adoptFromTheStart, RANGE_HISTORY_START } from "./reference-adopt";
 import type { Actor } from "./measurements";
 import { poolIsOn, switchPool } from "./pool-periods";
 import { issueResetToken, RESET_LINK_TTL_MS, RESET_PATH } from "./password-reset";
@@ -133,6 +133,30 @@ export async function setReference(actor: Actor, input: ReferenceInput, now = ne
       requestId: input.requestId,
     });
     return { replayed: false, id: created.id };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// The settings page's re-link button (acrobot 64836, 2026-12-02): the one-off repair (prisma/reference-adopt.ts) for the own ranges saved as a
+// change and then corrected, as an admin action Lili runs herself after she has seen the list. The same rule as the CLI (`adoptableCount`),
+// re-checked inside the transaction, so a second click or a stale page finds nothing to move.
+// ---------------------------------------------------------------------------
+
+export const adoptReferenceSchema = z.object({ requestId, rangeId: z.uuid() });
+
+const ADOPT_REASON = "Helyesbítés visszamenőleg: a medence saját referenciája (átsorolás a Beállításokból)";
+
+export async function adoptReference(actor: Actor, input: z.infer<typeof adoptReferenceSchema>) {
+  await requireSettingsAdmin(actor);
+  if (await replayed(input.requestId)) return { replayed: true, measurementsMoved: 0 };
+  return prisma.$transaction(async (tx) => {
+    const range = await tx.referenceRange.findUnique({ where: { id: input.rangeId } });
+    if (!range) throw new AppError(404, "NOT_FOUND", "A referencia nem található.");
+    if ((await adoptableCount(tx, range, ADOPT_SINCE)) === null) {
+      throw new AppError(409, "NOTHING_TO_MOVE", "Ennél a referenciánál nincs mit átsorolni (már megtörtént, vagy nem helyesbítésként mentették).");
+    }
+    const { moved } = await adoptFromTheStart(tx, { range, actorId: actor.id, reason: ADOPT_REASON, requestId: input.requestId, recordManifest: true });
+    return { replayed: false, id: range.id, measurementsMoved: moved };
   });
 }
 
