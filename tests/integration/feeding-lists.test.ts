@@ -1,7 +1,9 @@
 // Named feeding lists (Lili 2026-10-26, Caparium channel msg 1564356412946124921, item 1; Balázs "Mehet" 1564357004217159823):
 // an admin composes them, a user applies one to the day: the day's selection becomes the list, except that an animal with a
 // record that day is never taken off by a list.
-// Days in November 2027, a month no other spec uses (the shared database).
+// Days in November 2032, a month no other spec uses (the shared database). It was November 2027 until 2026-12-02: feed-order.test.ts also
+// keys animals and feeds in on 2027-11-08, so whenever that file ran first (any shuffled order) this spec found one animal ticked and
+// "added" came out 1 where 2 was expected. 2032-11-08 is a Monday as 2027-11-08 was.
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import { setEatingStatus } from "@/lib/eating";
@@ -66,12 +68,12 @@ describe("composing the lists (admin only)", () => {
     // the archived list keeps its row, and its name is free again
     expect(await prisma.feedingList.count({ where: { id: r.id, active: false } })).toBe(1);
     await createFeedingList(f.admin, { requestId: rid(), name: "Szerkesztett 2", animalIds: [a["Teszt Egy"]], feedIds: [] });
-    await expectCode(applyFeedingList(f.aq1, { requestId: rid(), day: "2027-11-14", listId: r.id }, at("2027-11-14", "08:00")), "LIST_NOT_FOUND");
+    await expectCode(applyFeedingList(f.aq1, { requestId: rid(), day: "2032-11-14", listId: r.id }, at("2032-11-14", "08:00")), "LIST_NOT_FOUND");
   });
 });
 
 describe("picking a list: the day's selection becomes that list; no list takes everything off", () => {
-  const monday = "2027-11-08";
+  const monday = "2032-11-08";
   const mk = async (name: string, animalNames: string[], feedNames: string[]) =>
     ((await createFeedingList(f.admin, { requestId: rid(), name, animalIds: animalNames.map((n) => a[n]), feedIds: feedNames.map((n) => feed[n]) })) as { id: string }).id;
 
@@ -112,7 +114,7 @@ describe("picking a list: the day's selection becomes that list; no list takes e
   // on the entries invalidated); an own item, a manual eating status or a group item not counted as a record; `kept` not
   // naming them; the hand untick no longer asking.
   it("an animal with an own item or a manual eating status stays on the day through a list and the switch off, and is named", async () => {
-    const tuesday = "2027-11-09";
+    const tuesday = "2032-11-09";
     const keep = await mk("Keddi lista", ["Teszt Négy"], ["Teszt hal"]);
     await setSelection(f.aq1, { requestId: rid(), day: tuesday, animalIds: [a["Teszt Egy"], a["Teszt Kettő"], a["Teszt Három"]], selected: true }, at(tuesday, "07:50"));
     await saveFeedingItem(f.aq1, { requestId: rid(), day: tuesday, animalId: a["Teszt Egy"], feedId: feed["Teszt kagyló"], quantities: [{ value: "10", unitId: unit.g }] } as Parameters<typeof saveFeedingItem>[1], at(tuesday, "07:55"));
@@ -139,7 +141,7 @@ describe("picking a list: the day's selection becomes that list; no list takes e
   });
 
   it("an animal that only took part in a group item stays too, and the group item with it", async () => {
-    const d = "2027-11-15";
+    const d = "2032-11-15";
     await setSelection(f.aq1, { requestId: rid(), day: d, animalIds: [a["Teszt Egy"], a["Teszt Kettő"], a["Teszt Négy"]], selected: true }, at(d, "07:50"));
     const groupId = (await prisma.animalGroupName.findFirstOrThrow({ where: { name: "Teszt csoport" } })).groupId;
     await saveFeedingItem(f.aq1, { requestId: rid(), day: d, groupId, feedId: feed["Teszt hal"], quantities: [{ value: "300", unitId: unit.g }] } as Parameters<typeof saveFeedingItem>[1], at(d, "07:55"));
@@ -150,7 +152,7 @@ describe("picking a list: the day's selection becomes that list; no list takes e
   });
 
   it("a day with feeds chosen and a list with none: the day's feeds are cleared (every feed is offered again)", async () => {
-    const wednesday = "2027-11-10";
+    const wednesday = "2032-11-10";
     await setDayFeeds(f.aq1, { requestId: rid(), day: wednesday, feedIds: [feed["Teszt hal"]] }, at(wednesday, "07:50"));
     const list = await mk("Szerdai lista", ["Teszt Egy"], []);
     expect(await applyFeedingList(f.aq1, { requestId: rid(), day: wednesday, listId: list }, at(wednesday, "08:00"))).toMatchObject({ added: 1, feeds: 0 });
@@ -162,13 +164,13 @@ describe("picking a list: the day's selection becomes that list; no list takes e
   });
 
   it("an animal with a manual fasting day is left out and named; the day's permissions are the list's: an earlier day is admin work", async () => {
-    const thursday = "2027-11-11";
+    const thursday = "2032-11-11";
     await setEatingStatus(f.aq1, { requestId: rid(), day: thursday, animalId: a["Teszt Kettő"], state: "FASTING" }, at(thursday, "07:30"));
     const list = await mk("Csütörtöki lista", ["Teszt Egy", "Teszt Kettő"], []);
     const r = await applyFeedingList(f.aq1, { requestId: rid(), day: thursday, listId: list }, at(thursday, "08:00"));
     expect(r).toMatchObject({ added: 1, skipped: ["Teszt Kettő"] });
     expect(await selected(thursday)).toEqual(["Teszt Egy"]);
-    await expectCode(applyFeedingList(f.aq1, { requestId: rid(), day: "2027-11-12", listId: list }, at("2027-11-13", "08:00")), "NOT_TODAY");
+    await expectCode(applyFeedingList(f.aq1, { requestId: rid(), day: "2032-11-12", listId: list }, at("2032-11-13", "08:00")), "NOT_TODAY");
     await expectCode(applyFeedingList(f.aq1, { requestId: rid(), day: thursday, listId: "00000000-0000-4000-8000-000000000001" }, at(thursday, "08:30")), "LIST_NOT_FOUND");
   });
 });
