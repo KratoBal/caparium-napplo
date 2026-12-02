@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { DEFAULT_NOTICE_DAYS, intervalParts, intervalToDays } from "@/lib/dose-schedule";
+import { MEASUREMENT_DEADLINE } from "@/lib/notices-constants";
+import { buildTodo, hiddenByKind, type LowStock } from "@/lib/todo-list";
 import { formatDay } from "@/lib/time";
 import { useKeepRow } from "./InactiveListFilter";
 import { useTr } from "./LangProvider";
@@ -90,16 +92,17 @@ export type DueItem = {
 export const DUE_VISIBLE_ROWS = 3;
 
 /**
- * The timed dosing's list (Lili 2026-12-01 10:22-10:30 UTC, card 0f0e17d8; the compact form after her "túl zsúfolt a főképernyőn", acrobot's
- * sample of 2026-12-01 14:0x): ONE ROW PER TASK, the most urgent first. In front a coloured chip ("Késik N napja" in red, "Ma", "N nap"), then
- * "Szer · Medence" (the due day only for a late one, small), at the end a "Kész" button with the last amount faintly on it. "Más mennyiség" and
- * "Itt már nem használjuk" sit in one row menu (⋯). At most three rows show, the rest under "+N további". The check-off IS a dosing (who, when,
- * how much, the stock taken out): one tap repeats the last dosing's amount of this chemical in this pool.
+ * The home page's list of what waits (Lili 2026-12-01 10:22-10:30 UTC, card 0f0e17d8; the compact form after her "túl zsúfolt a főképernyőn",
+ * acrobot's sample of 2026-12-01 14:0x; on 2026-12-02 the "Fogyóban" and "missed measurement" warning box above it joined, her "legyen így" on the
+ * sample, whose footer already counted "fogyó készlet"): ONE ROW PER TASK, the most urgent first (todo-list.ts). In front a coloured chip, then the
+ * subject, at the end the action. A timed replacement: "Szer · Medence" (the due day only for a late one), a "Kész" button with the last amount faintly on
+ * it, "Más mennyiség" and "Itt már nem használjuk" in one row menu (⋯). A chemical running low: its level and how long it lasts, a "Készlet" link. The missed
+ * daily measurement: the pools still waiting, a "Mérés rögzítése" link. At most three rows show, the rest under "+ N további (...)". The check-off IS a dosing (who,
+ * when, how much, the stock taken out): one tap repeats the last dosing's amount of this chemical in this pool.
  *
- * `title` is a prop on purpose: whether this list and the stock notice ("Fogyóban") go into one "Mai teendők" box is Lili's open question; the
- * box is a change of this one prop and the place the component is put, not of the rows.
+ * The dosing page puts only the timed rows in it (`title` "Időzített cserék", no `stock`, no `missedPools`).
  */
-export function DueDosings({ items, canRecord, title }: { items: DueItem[]; canRecord: boolean; title?: string }) {
+export function DueDosings({ items, canRecord, title, stock = [], missedPools = [] }: { items: DueItem[]; canRecord: boolean; title?: string; stock?: LowStock[]; missedPools?: string[] }) {
   const tr = useTr();
   const { msg, busy, run } = useSend();
   const [expanded, setExpanded] = useState(false);
@@ -121,19 +124,64 @@ export function DueDosings({ items, canRecord, title }: { items: DueItem[]; canR
       document.removeEventListener("keydown", close);
     };
   }, [menu]);
-  if (items.length === 0) return null;
+  const rows = buildTodo({ missedPools, timed: items, stock });
+  if (rows.length === 0) return null;
   const chipText = (st: DueItem["state"]) =>
     st.kind === "OVERDUE" ? tr("Késik {n} napja", { n: st.daysLate }) : st.kind === "TODAY" ? tr("Ma") : tr("{n} nap", { n: st.daysLeft });
-  const shown = expanded ? items : items.slice(0, DUE_VISIBLE_ROWS);
-  const hidden = items.length - DUE_VISIBLE_ROWS;
+  const shown = expanded ? rows : rows.slice(0, DUE_VISIBLE_ROWS);
+  const hidden = rows.length - DUE_VISIBLE_ROWS;
+  const behind = hiddenByKind(rows, DUE_VISIBLE_ROWS);
+  const parts = [
+    behind.measure > 0 ? tr("mérés") : null,
+    behind.timed > 0 ? tr("{n} csere", { n: behind.timed }) : null,
+    behind.stock > 0 ? tr("{n} fogyó készlet", { n: behind.stock }) : null,
+  ].filter((p): p is string => p !== null);
+  const num = (n: number) => String(n).replace(".", ",");
   return (
     <section className="due-box" data-testid="notice-timed" aria-label={title ?? tr("Időzített cserék")}>
       <div className="due-head">
         <b>{title ?? tr("Időzített cserék")}</b>
-        <span>{tr("{n} tétel · sürgősség szerint", { n: items.length })}</span>
+        <span>{tr("{n} tétel · sürgősség szerint", { n: rows.length })}</span>
       </div>
-      {shown.map((d) => {
-        const key = `${d.chemicalId}|${d.poolId}`;
+      {shown.map((r) => {
+        if (r.kind === "measure") {
+          return (
+            <div key={r.key} className="due-row" data-testid="todo-measure">
+              <span className="due-chip due-chip-late">{tr("Hiányzik")}</span>
+              <div className="due-text">
+                <b>{tr("Napi vízmérés")}</b>
+                <small>{tr("{deadline} elmúlt: {pools}", { deadline: MEASUREMENT_DEADLINE, pools: r.pools.join(", ") })}</small>
+              </div>
+              <div className="due-act">
+                <Link className="btn due-ok" href="/vizmeres">
+                  {tr("Mérés rögzítése")}
+                </Link>
+              </div>
+            </div>
+          );
+        }
+        if (r.kind === "stock") {
+          return (
+            <div key={r.key} className="due-row" data-testid="todo-stock" data-out={r.out ? "1" : "0"}>
+              <span className={r.out ? "due-chip due-chip-late" : "due-chip due-chip-stock"}>{r.out ? tr("Elfogyott") : tr("Fogyóban")}</span>
+              <div className="due-text">
+                <b>{r.item.name}</b>
+                <small>
+                  {r.item.daysLeft !== null && !r.out
+                    ? tr("{level} {unit}, kb. {days} napra elég", { level: num(r.item.level), unit: r.item.unit, days: num(r.item.daysLeft) })
+                    : tr("{level} {unit}", { level: num(r.item.level), unit: r.item.unit })}
+                </small>
+              </div>
+              <div className="due-act">
+                <Link className="btn due-ok due-ok-soft" href="/adagolas">
+                  {tr("Készlet")}
+                </Link>
+              </div>
+            </div>
+          );
+        }
+        const d = r.item;
+        const key = r.key;
         const late = d.state.kind === "OVERDUE";
         const kind = late ? "late" : d.state.kind === "TODAY" ? "today" : "soon";
         return (
@@ -195,9 +243,9 @@ export function DueDosings({ items, canRecord, title }: { items: DueItem[]; canR
           </div>
         );
       })}
-      {items.length > DUE_VISIBLE_ROWS && (
+      {rows.length > DUE_VISIBLE_ROWS && (
         <button type="button" className="due-foot" aria-expanded={expanded} data-testid="due-more-rows" onClick={() => setExpanded(!expanded)}>
-          {expanded ? tr("Kevesebb ▴") : `${tr("+ {n} további ▾", { n: hidden })}`}
+          {expanded ? tr("Kevesebb ▴") : tr("+ {n} további ({parts}) ▾", { n: hidden, parts: parts.join(", ") })}
         </button>
       )}
       <Msg msg={msg} />

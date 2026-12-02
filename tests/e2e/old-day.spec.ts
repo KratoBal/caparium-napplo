@@ -77,7 +77,13 @@ test("an old water day: a value, the scheduled close, still open, closed once by
 test("an old dosing leaves today's chemical stock and the 'fogy' notice as they were", async ({ page }, info) => {
   const stamp = `${oldDay(info.project.name, info.retry, 21)}T09:00`;
   await login(page, "teszt.admin");
-  const notice = async () => ((await page.getByTestId("notice-stock").count()) ? await page.getByTestId("notice-stock").innerText() : "");
+  // the home list is one box now (Lili 2026-12-02); its stock rows say what the old "Fogyóban" sentence said
+  const notice = async () => {
+    // all the rows: the list shows three and keeps the rest under "+ N további"
+    const more = page.getByTestId("due-more-rows");
+    if ((await more.count()) && (await more.getAttribute("aria-expanded")) === "false") await more.click();
+    return (await page.getByTestId("todo-stock").count()) ? (await page.getByTestId("todo-stock").allInnerTexts()).join("|") : "";
+  };
   const before = { notice: await notice() };
   await page.goto("/adagolas");
   const row = page.getByTestId("stock").getByRole("row").filter({ hasText: "Teszt kalcium" });

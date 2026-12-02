@@ -8,7 +8,7 @@ import { feedingHelper, waterHelper } from "@/lib/helpers";
 import { prisma } from "@/lib/db";
 import { moduleLevel } from "@/lib/master";
 import { requireUser } from "@/lib/session";
-import { dailyProgress, missedMeasurements, MEASUREMENT_DEADLINE, RUN_OUT_DAYS, runningOut } from "@/lib/notices";
+import { dailyProgress, missedMeasurements, runningOut } from "@/lib/notices";
 import { businessDayOf, dateToDay, formatDay } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
@@ -88,31 +88,8 @@ export default async function OverviewPage() {
           {tr(". Ha a javítás kész, zárd le őket.")}
         </div>
       )}
-      {(missed.pools.length > 0 || low.length > 0) && (
-        <div className="banner banner-warn" style={{ marginTop: 20 }} data-testid="notices">
-          {missed.pools.length > 0 && (
-            <div data-testid="notice-missed">
-              {tr("{deadline} elmúlt, és ma még nincs napi mérés: {pools}.", { deadline: MEASUREMENT_DEADLINE, pools: missed.pools.join(", ") })}{" "}
-              <Link href="/vizmeres">{tr("Mérés rögzítése")}</Link>
-            </div>
-          )}
-          {low.length > 0 && (
-            <div data-testid="notice-stock">
-              {tr("Fogyóban ({days} napon belül vagy már nulla alatt):", { days: RUN_OUT_DAYS })}{" "}
-              {low
-                .map((c) =>
-                  c.daysLeft !== null
-                    ? tr("{name} ({level} {unit}, kb. {days} nap)", { name: c.name, level: String(c.level).replace(".", ","), unit: c.unit, days: String(c.daysLeft).replace(".", ",") })
-                    : tr("{name} ({level} {unit})", { name: c.name, level: String(c.level).replace(".", ","), unit: c.unit }),
-                )
-                .join("; ")}
-              .{" "}
-              <Link href="/adagolas">{tr("Készlet")}</Link>
-            </div>
-          )}
-        </div>
-      )}
-      <DueDosings items={timed} canRecord={dosingLevel === "RECORD" || dosingLevel === "ADMIN"} />
+      {/* Lili 2026-12-02: the missed measurement, the timed replacements and the chemicals running low are ONE list (todo-list.ts), the most urgent first */}
+      <DueDosings items={timed} stock={low} missedPools={missed.pools} title={tr("Mai teendők")} canRecord={dosingLevel === "RECORD" || dosingLevel === "ADMIN"} />
       {/* caparium-hibak-5 (Balázs 2026-10-20 11:37 UTC, the customer's layout): illustrated cards, 3-2-3, the picture
           above, the caption below, each to its module; a card shows only with access to its module, as the tiles did */}
       <nav className="home-cards" aria-label={tr("Modulok")}>
