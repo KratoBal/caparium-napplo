@@ -1,7 +1,7 @@
 // The settings page's re-link of the corrected pool references (acrobot 64836, 2026-12-02): a pool's own reference saved as a change and then
-// corrected is listed on the Vízmérések card, and its button re-links the pool's earlier measurements (here none: the row is offered because its
-// own range does not yet start at the beginning), shows the result under the table, and the row leaves the list. The measurements it moves are
-// measured in tests/integration/pool-range-retro.test.ts.
+// corrected is listed on the Vízmérések card, and its button re-links the pool's earlier measurements, shows the result under the table, and the
+// row leaves the list. HOW MANY measurements move is not fixed here: other specs of the run measure magnesium in these pools (CI #290: Kismedence
+// had one, Ragadozós none), so the count is a number, and the moved measurements are measured in tests/integration/pool-range-retro.test.ts.
 import { expect, test, type Page } from "@playwright/test";
 import { openMeasurement } from "../support/settings-folds";
 
@@ -50,10 +50,11 @@ test("a pool's own reference saved as a change and corrected is offered for re-l
   const listed = adopt.getByTestId(`reference-adopt-${pool}-Mg`);
   await expect(listed).toBeVisible();
   await expect(listed).toContainText("1250 – 1291 ppm");
-  await expect(listed).toContainText("0 mérés");
+  const count = Number(/(\d+) mérés/.exec((await listed.innerText()).replace(/\s+/g, " "))?.[1]);
+  expect(Number.isInteger(count)).toBe(true);
   page.once("dialog", (d) => void d.accept());
   await listed.getByRole("button", { name: `${pool} Mg átsorolása` }).click();
-  await expect(adopt.getByTestId("reference-adopt-result").first()).toContainText(`${pool} Mg: 0 mérés átkötve.`);
+  await expect(adopt.getByTestId("reference-adopt-result").first()).toContainText(`${pool} Mg: ${count} mérés átkötve.`);
   await page.waitForLoadState("networkidle");
   await expect(adopt.getByTestId(`reference-adopt-${pool}-Mg`)).toHaveCount(0);
   // a second look at the page: still not offered
