@@ -1590,3 +1590,16 @@ model FridgeReading {
   @@index([fridgeId, businessDay])
   @@map("fridge_reading")
 }
+
+/// A verified backup (scripts/db-backup.sh, after its restore check): the live transfer's exclusion run needs a fresh one whose counts
+/// equal today's (card 6bc848a1). The owner's table; the server's role has no right on it.
+model BackupCheck {
+  id              Int      @id @default(autoincrement())
+  at              DateTime @default(now()) @db.Timestamptz(3)
+  file            String
+  measurementRows BigInt
+  auditRows       BigInt
+  userRows        BigInt
+
+  @@map("backup_check")
+}

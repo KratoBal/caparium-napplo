@@ -106,6 +106,27 @@ the tailnet): the limiter trusts the last `X-Forwarded-For` entry, which only th
   `SERVICE_PASSWORD_SEED` is not enough and not possible on Coolify, which generates every
   `SERVICE_PASSWORD_*` the compose file names (measured on #8 with the basic-auth password).
 
+## Go-live: the exclusion list (card 6bc848a1)
+
+The test instance becomes the live one in place. Before that, what Lili names is taken out of it, and everything else stays. The list
+is a JSON object by type (`animals`, `feeds`, `pools`, `groups`, `species`, `chemicals`, `users`), each entry a name or an id. Built in, always:
+Teszt faj A/B/C and Teszt csoport (removed, with their animals), and the test users (switched off, not deleted).
+Every dependent row goes with what is removed (measurements, feedings, dosings ...); the audit rows stay.
+
+```sh
+cd <the compose project directory on the host>   # on Coolify: the service's directory (not in this repository)
+# 1. trial: changes nothing, prints what would go, table by table, and what it would touch of what stays
+docker compose exec -T app node dist/live-exclusions.cjs < kizaro-lista.json
+# 2. a verified backup (restore-checked; it writes the backup_check row the live run asks for)
+docker compose exec -T db caparium-backup
+# 3. live, within 60 minutes of the backup and with nothing written since (no one working in the app)
+docker compose exec -T app node dist/live-exclusions.cjs --eles --admin <admin login> < kizaro-lista.json
+```
+
+Run the trial too while no one works in the app: it runs the very deletes before rolling them back, so for its minutes a save on
+the touched pools or animals waits. An unknown or ambiguous name stops the run. A live run that would also remove rows of things that stay (another animal's placement in
+a removed pool ...) needs `--kereszt-ok` on top, after the trial's report of that part was approved.
+
 ## Temporary settings (not final business rules)
 
 - Reference ranges in the seed are **placeholder test values**; the admin sets the real ones.
