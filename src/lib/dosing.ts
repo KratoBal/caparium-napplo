@@ -17,7 +17,7 @@ import type { Actor } from "./measurements";
 import { closedAt } from "./measurements";
 import { MAX_INTERVAL_DAYS, MAX_INTERVAL_MONTHS, MAX_NOTICE_DAYS } from "./dose-schedule";
 import { canCreate, canModify, effectiveNow } from "./permissions";
-import { stockStartDay } from "./stock-start";
+import { effectiveStockStart, stockStartDay, stockStartProblem } from "./stock-start";
 import { addDays, businessDayOf, dateToDay, dayToDate, resolveLocalDateTime } from "./time";
 
 const requestId = z.string().min(8).max(100);
@@ -278,6 +278,11 @@ export const intakeSchema = z.object({
   /** a correction may go either way */
   negative: z.boolean().default(false),
   note: safeText(200).optional(),
+  /**
+   * Lili 2026-12-03 (card a824641c): the OPENING stock's own date, "YYYY-MM-DD" (the form's default is today). Only on the chemical's
+   * first stock line: the line is dated to that day, and the chemical's stock begins on it (Chemical.stockStartDay).
+   */
+  startDay: z.string().optional(),
 });
 
 /** Intake and stock correction (NY-08 default: admin work, no starting stock). */
@@ -291,6 +296,19 @@ export async function recordMovement(actor: Actor, raw: z.input<typeof intakeSch
     const { chem, unit, value, inStock } = await toStockUnit(tx, input.chemicalId, input.quantity, input.unitId);
     // an inactive chemical takes no new stock line either (Lili 2026-10-28 16:06 UTC); its past ones stay
     if (!chem.active) throw new AppError(422, "CHEMICAL_INACTIVE", "Ez a vegyszer nem aktív.");
+    const today = businessDayOf(serverNow);
+    // the opening stock with its own date (card a824641c): only the first stock line of a chemical whose start nobody set yet
+    let startDay: string | null = null;
+    if (input.startDay !== undefined) {
+      if (input.type !== "INTAKE") throw new AppError(422, "START_NOT_INTAKE", "Kezdődátuma csak a kezdőkészlet bevételezésének lehet.");
+      const problem = stockStartProblem(input.startDay, today);
+      if (problem) throw new AppError(422, "START_DAY", problem);
+      // dosings alone (a timed pad, never stocked) do not make a stock: the first intake may still date it
+      const lines = await tx.stockMovement.count({ where: { chemicalId: chem.id, status: "VALID", type: { not: "USAGE" } } });
+      if (chem.stockStartDay || lines > 0)
+        throw new AppError(409, "START_SET", "Ennek a szernek már van készlete; a kezdés dátumát adminisztrátor a szer szerkesztésénél írhatja át.");
+      startDay = input.startDay;
+    }
     const row = await tx.stockMovement.create({
       data: {
         chemicalId: chem.id,
@@ -298,8 +316,9 @@ export async function recordMovement(actor: Actor, raw: z.input<typeof intakeSch
         quantity: input.negative ? `-${inStock}` : inStock,
         originalQuantity: value,
         originalUnitId: unit.id,
-        at: serverNow,
-        businessDay: dayToDate(businessDayOf(serverNow)),
+        // a dated opening stock is recorded on its own day (the line's day decides whether it counts, as every movement's)
+        at: startDay && startDay !== today ? dayToDate(startDay) : serverNow,
+        businessDay: dayToDate(startDay ?? today),
         note: input.note ?? null,
         requestId: input.requestId,
         createdById: actor.id,
@@ -311,9 +330,24 @@ export async function recordMovement(actor: Actor, raw: z.input<typeof intakeSch
       action: "CREATE",
       entityType: "StockMovement",
       entityId: row.id,
-      changes: { type: { before: null, after: input.type }, quantity: { before: null, after: row.quantity.toString() } },
+      changes: {
+        type: { before: null, after: input.type },
+        quantity: { before: null, after: row.quantity.toString() },
+        ...(startDay ? { businessDay: { before: null, after: startDay } } : {}),
+      },
       requestId: input.requestId,
     });
+    if (startDay) {
+      await tx.chemical.update({ where: { id: chem.id }, data: { stockStartDay: dayToDate(startDay) } });
+      await writeAudit(tx, {
+        userId: actor.id,
+        action: "MASTER_CHANGE",
+        entityType: "Chemical",
+        entityId: chem.id,
+        changes: { stockStartDay: { before: null, after: startDay } },
+        requestId: input.requestId,
+      });
+    }
     return { replayed: false, id: row.id };
   });
 }
@@ -378,6 +412,9 @@ export const updateChemicalSchema = z.object({
   replacementIntervalDays: intervalDaysField.nullable().optional(),
   replacementIntervalMonths: intervalMonthsField.nullable().optional(),
   noticeDays: z.number().int().min(0, "Az előre-jelzés napjai nem lehetnek negatívak.").max(MAX_NOTICE_DAYS, "Az előre-jelzés legfeljebb 365 nap.").optional(),
+  // card a824641c: the day the chemical's stock begins, "YYYY-MM-DD", set or corrected by an admin (logged); every valid movement on
+  // or after it counts
+  stockStartDay: z.string().optional(),
   reason: reason.optional(),
 }).refine((v) => v.replacementIntervalDays == null || v.replacementIntervalMonths == null, NOT_BOTH_UNITS);
 
@@ -423,6 +460,17 @@ export async function updateChemical(actor: Actor, id: string, raw: z.input<type
     if (input.active !== undefined && input.active !== c.active) {
       await tx.chemical.update({ where: { id }, data: { active: input.active } });
       after.active = input.active;
+    }
+    // the stock's start (card a824641c): only when it differs from what is stored, so an unchanged form saves nothing new
+    if (input.stockStartDay !== undefined) {
+      const problem = stockStartProblem(input.stockStartDay, businessDayOf(serverNow));
+      if (problem) throw new AppError(422, "START_DAY", problem);
+      const was = c.stockStartDay ? dateToDay(c.stockStartDay) : null;
+      if (input.stockStartDay !== was) {
+        await tx.chemical.update({ where: { id }, data: { stockStartDay: dayToDate(input.stockStartDay) } });
+        before.stockStartDay = was;
+        after.stockStartDay = input.stockStartDay;
+      }
     }
     // the timed values (card 0f0e17d8): a chemical's own interval and notice; a pool's override stays as it is
     const timed: { replacementIntervalDays?: number | null; replacementIntervalMonths?: number | null; noticeDays?: number } = {};
@@ -478,16 +526,23 @@ export async function stockLevels(now = new Date()) {
   const today = businessDayOf(now);
   const chems = await prisma.chemical.findMany({ include: { names: true, stockUnit: true, _count: { select: { dosings: true, movements: true } } } });
   const moves = await prisma.stockMovement.findMany({ where: { status: "VALID" }, select: { chemicalId: true, type: true, quantity: true, businessDay: true, createdAt: true } });
-  const starts = stockStarts(moves);
+  // a set start (Chemical.stockStartDay, card a824641c) wins; without one the computed start, as before
+  const computed = stockStarts(moves);
+  // a chemical with an intake or a correction, or a set start, keeps a stock; one only dosed (a timed pad) does not show a start
+  const stocked = new Set(moves.filter((m) => m.type !== "USAGE").map((m) => m.chemicalId));
+  const starts = new Map(chems.map((c) => [c.id, effectiveStockStart(c.stockStartDay, computed.get(c.id))]));
   const weekFrom = dayToDate(addDays(today, -7));
   const monthFrom = dayToDate(addDays(today, -30));
   const todayDate = dayToDate(today);
-  const sum = new Map<string, { level: number; week: number; month: number }>();
+  const sum = new Map<string, { level: number; week: number; month: number; opening: number }>();
   for (const m of moves) {
-    if (m.businessDay < starts.get(m.chemicalId)!) continue;
-    const r = sum.get(m.chemicalId) ?? { level: 0, week: 0, month: 0 };
+    const start = starts.get(m.chemicalId);
+    if (!start || m.businessDay < start) continue;
+    const r = sum.get(m.chemicalId) ?? { level: 0, week: 0, month: 0, opening: 0 };
     const q = Number(m.quantity);
     r.level += q;
+    // the opening stock shown under the name: the intake recorded on the start day
+    if (m.type === "INTAKE" && m.businessDay.getTime() === start.getTime()) r.opening += q;
     if (m.type === "USAGE" && m.businessDay <= todayDate) {
       if (m.businessDay > weekFrom) r.week += q;
       if (m.businessDay > monthFrom) r.month += q;
@@ -496,7 +551,8 @@ export async function stockLevels(now = new Date()) {
   }
   return chems
     .map((c) => {
-      const own = sum.get(c.id) ?? { level: 0, week: 0, month: 0 };
+      const own = sum.get(c.id) ?? { level: 0, week: 0, month: 0, opening: 0 };
+      const start = starts.get(c.id);
       const level = own.level;
       return {
         id: c.id,
@@ -511,6 +567,12 @@ export async function stockLevels(now = new Date()) {
         noticeDays: c.noticeDays,
         /** dosings and stock lines recorded with it: the stock unit changes only at zero */
         uses: c._count.dosings + c._count.movements,
+        /** card a824641c: the day the stock begins ("YYYY-MM-DD"; null with no movement and no set day), whether someone set it, and
+         * the opening stock on that day; stockTracked: the page shows the start (and asks before a dosing dated before it) only then */
+        stockStartDay: start ? dateToDay(start) : null,
+        stockStartSet: c.stockStartDay !== null,
+        stockTracked: c.stockStartDay !== null || stocked.has(c.id),
+        openingStock: Math.round(own.opening * 10000) / 10000,
         level: Math.round(level * 10000) / 10000,
         negative: level < 0,
         week: Math.round(-own.week * 10000) / 10000,

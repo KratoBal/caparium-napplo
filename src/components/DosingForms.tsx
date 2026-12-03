@@ -14,7 +14,8 @@ import { useTr } from "./LangProvider";
 import { askReason, useReasonsOn } from "./ReasonSwitch";
 
 type Opt = { id: string; name: string };
-export type ChemicalOpt = { id: string; name: string; units: { id: string; symbol: string }[] };
+/** `stockStartDay`: the day the chemical's stock begins ("YYYY-MM-DD"), null with no stock yet (card a824641c). */
+export type ChemicalOpt = { id: string; name: string; units: { id: string; symbol: string }[]; stockStartDay?: string | null };
 /** card 0f0e17d8: the chemicals' own timed values, and the pools' overrides keyed "chemicalId|poolId" (null = the chemical's counts) */
 export type ScheduleValues = {
   own: Record<string, { replacementIntervalDays: number | null; replacementIntervalMonths: number | null; noticeDays: number }>;
@@ -32,6 +33,32 @@ function nowLocal(): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** card a824641c: a dosing dated before the chemical's stock start is logged, but does not lower the stock. */
+export function beforeStockStart(localDateTime: string, stockStartDay: string | null | undefined): boolean {
+  return Boolean(stockStartDay) && localDateTime.slice(0, 10) < stockStartDay!;
+}
+
+/**
+ * THE QUESTION BEFORE SUCH A SAVE (Lili 2026-12-03, card a824641c): the dosing still goes into the log, but the stock does not move, so
+ * the date is asked once more. "Dátum javítása" closes it (back to the form), "Így mentem" saves as it is.
+ */
+function BeforeStartWarning({ start, busy, onFix, onSave }: { start: string; busy: boolean; onFix: () => void; onSave: () => void }) {
+  const tr = useTr();
+  return (
+    <div className="banner banner-warn" role="alertdialog" data-testid="before-start-warning">
+      <p style={{ margin: "0 0 8px" }}>
+        {tr("Ez a nap a készlet kezdete ({date}) előtti. A fogyás bekerül a naplóba, de a készletet nem csökkenti. Jó a dátum?", { date: formatDay(start) })}
+      </p>
+      <button className="btn btn-soft" type="button" disabled={busy} onClick={onFix}>
+        {tr("Dátum javítása")}
+      </button>{" "}
+      <button className="btn" type="button" disabled={busy} onClick={onSave}>
+        {tr("Így mentem")}
+      </button>
+    </div>
+  );
 }
 
 function useSend() {
@@ -278,6 +305,8 @@ export function DosingForm({ pools, chemicals, schedules, initial }: { pools: Op
   const own = schedules?.own[chemId];
   const [edit, setEdit] = useState<TimedEdit | null>(null);
   const [localErr, setLocalErr] = useState<string | null>(null);
+  // card a824641c: the question before a dosing dated before the chemical's stock start
+  const [asking, setAsking] = useState(false);
   const timed = edit && edit.key === pairKey ? edit : fromOverride(pairKey, stored);
   const chemParts = own ? intervalPartsOf(own) : null;
   const setTimed = (patch: Partial<TimedEdit>) => setEdit({ ...timed, ...patch });
@@ -299,6 +328,15 @@ export function DosingForm({ pools, chemicals, schedules, initial }: { pools: Op
     if (notice !== null && (!Number.isInteger(notice) || notice < 0 || notice > 365)) return { error: tr("Az előre-jelzés 0 és 365 közötti egész nap legyen.") };
     if (notice !== (stored?.noticeDays ?? null)) out.noticeDays = notice;
     return Object.keys(out).length > 0 ? { schedule: out } : {};
+  }
+  function save(sched: ReturnType<typeof schedulePayload> | Record<string, never>) {
+    setAsking(false);
+    return run("/api/dosings", { performedAtLocal: time, poolId: pool, chemicalId: chemId, quantity: quantity.replace(",", "."), unitId: unit, ...sched }, tr("Adagolás mentve.")).then((ok) => {
+      if (ok) {
+        setQuantity("");
+        setEdit(null);
+      }
+    });
   }
   return (
     <div id="adagolas" data-testid="dosing-form">
@@ -351,12 +389,11 @@ export function DosingForm({ pools, chemicals, schedules, initial }: { pools: Op
               setLocalErr(sched.error);
               return;
             }
-            void run("/api/dosings", { performedAtLocal: time, poolId: pool, chemicalId: chemId, quantity: quantity.replace(",", "."), unitId: unit, ...sched }, tr("Adagolás mentve.")).then((ok) => {
-              if (ok) {
-                setQuantity("");
-                setEdit(null);
-              }
-            });
+            if (beforeStockStart(time, chem?.stockStartDay)) {
+              setAsking(true);
+              return;
+            }
+            void save(sched);
           }}
         >
           {tr("+ Adagolás mentése")}
@@ -368,6 +405,20 @@ export function DosingForm({ pools, chemicals, schedules, initial }: { pools: Op
           </span>
         )}
       </div>
+      {asking && chem?.stockStartDay && (
+        <BeforeStartWarning
+          start={chem.stockStartDay}
+          busy={busy}
+          onFix={() => {
+            setAsking(false);
+            document.querySelector<HTMLInputElement>('#adagolas input[type="datetime-local"]')?.focus();
+          }}
+          onSave={() => {
+            const sched = schedules ? schedulePayload() : {};
+            if (!("error" in sched)) void save(sched);
+          }}
+        />
+      )}
       {schedules && (
         <details className="toolbar" style={{ display: "block" }} open={Boolean(stored?.notInUse || stored?.replacementIntervalDays != null || stored?.replacementIntervalMonths != null || stored?.noticeDays != null || own?.replacementIntervalDays != null || own?.replacementIntervalMonths != null)} data-testid="dosing-schedule">
           <summary>{tr("Időzített csere (nem kötelező)")}</summary>
@@ -446,10 +497,29 @@ export function DosingEdit({ row, pools, chemicals }: { row: DosingRowEdit; pool
   const [quantity, setQuantity] = useState(row.quantity.replace(".", ","));
   const [unitId, setUnitId] = useState(row.unitId);
   const [reason, setReason] = useState("");
+  // card a824641c: another chemical whose stock begins after this dosing's day: asked before the save
+  const [asking, setAsking] = useState(false);
   const { msg, busy, run } = useSend();
   const reasonsOn = useReasonsOn();
   const chem = chemicals.find((c) => c.id === chemId);
   const unit = chem?.units.find((u) => u.id === unitId)?.id ?? chem?.units[0]?.id ?? "";
+  function saveEdit() {
+    setAsking(false);
+    return run(
+      "/api/dosings",
+      {
+        dosingId: row.id,
+        expectedVersion: row.version,
+        performedAtLocal: row.atLocal,
+        poolId: pool,
+        chemicalId: chemId,
+        quantity: quantity.replace(",", "."),
+        unitId: unit,
+        ...(reason.trim() ? { reason: reason.trim() } : {}),
+      },
+      tr("Javítva."),
+    ).then((ok) => ok && setOpen(false));
+  }
   if (!pools.some((p) => p.id === row.poolId) || !chemicals.some((c) => c.id === row.chemicalId)) return null;
   if (!open) {
     return (
@@ -490,25 +560,19 @@ export function DosingEdit({ row, pools, chemicals }: { row: DosingRowEdit; pool
         className="btn"
         type="button"
         disabled={busy}
-        onClick={() =>
-          void run(
-            "/api/dosings",
-            {
-              dosingId: row.id,
-              expectedVersion: row.version,
-              performedAtLocal: row.atLocal,
-              poolId: pool,
-              chemicalId: chemId,
-              quantity: quantity.replace(",", "."),
-              unitId: unit,
-              ...(reason.trim() ? { reason: reason.trim() } : {}),
-            },
-            tr("Javítva."),
-          ).then((ok) => ok && setOpen(false))
-        }
+        onClick={() => {
+          if (chemId !== row.chemicalId && beforeStockStart(row.atLocal, chem?.stockStartDay)) {
+            setAsking(true);
+            return;
+          }
+          void saveEdit();
+        }}
       >
         {tr("Mentés")}
       </button>
+      {asking && chem?.stockStartDay && (
+        <BeforeStartWarning start={chem.stockStartDay} busy={busy} onFix={() => setAsking(false)} onSave={() => void saveEdit()} />
+      )}
       <button className="btn btn-soft" type="button" disabled={busy} onClick={() => setOpen(false)}>
         {tr("Mégse")}
       </button>
@@ -524,9 +588,12 @@ export function MovementForm({ chemicals }: { chemicals: ChemicalOpt[] }) {
   const [quantity, setQuantity] = useState("");
   const [unitId, setUnitId] = useState("");
   const [note, setNote] = useState("");
+  const [startDay, setStartDay] = useState(() => nowLocal().slice(0, 10));
   const { msg, busy, run } = useSend();
   const chem = chemicals.find((c) => c.id === chemId);
   const unit = chem?.units.find((u) => u.id === unitId)?.id ?? chem?.units[0]?.id ?? "";
+  // card a824641c: the first intake of a chemical with no stock yet is its OPENING stock, with its own date (default today)
+  const opening = kind === "INTAKE" && !chem?.stockStartDay;
   return (
     <div className="toolbar" data-testid="movement-form">
       <select className="input" value={chemId} onChange={(e) => setChemId(e.target.value)} aria-label={tr("Vegyszer (készlet)")}>
@@ -549,6 +616,13 @@ export function MovementForm({ chemicals }: { chemicals: ChemicalOpt[] }) {
           </option>
         ))}
       </select>
+      {/* not a .field: the row's other boxes are bare too, and a lone labelled field would wrap the button off its line in English */}
+      {opening && (
+        <>
+          <span className="hint">{tr("Kezdőkészlet dátuma")}</span>
+          <input className="input" type="date" value={startDay} max={nowLocal().slice(0, 10)} onChange={(e) => setStartDay(e.target.value)} aria-label={tr("Kezdőkészlet dátuma")} />
+        </>
+      )}
       <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder={tr("Megjegyzés")} aria-label={tr("Készlet megjegyzés")} />
       <button
         className="btn btn-soft"
@@ -557,7 +631,15 @@ export function MovementForm({ chemicals }: { chemicals: ChemicalOpt[] }) {
         onClick={() =>
           void run(
             "/api/stock-movements",
-            { chemicalId: chemId, quantity: quantity.replace(",", "."), unitId: unit, type: kind === "INTAKE" ? "INTAKE" : "CORRECTION", negative: kind === "MINUS", ...(note.trim() ? { note: note.trim() } : {}) },
+            {
+              chemicalId: chemId,
+              quantity: quantity.replace(",", "."),
+              unitId: unit,
+              type: kind === "INTAKE" ? "INTAKE" : "CORRECTION",
+              negative: kind === "MINUS",
+              ...(note.trim() ? { note: note.trim() } : {}),
+              ...(opening && startDay ? { startDay } : {}),
+            },
             tr("Készlet rögzítve."),
           ).then((ok) => ok && setQuantity(""))
         }
@@ -569,7 +651,7 @@ export function MovementForm({ chemicals }: { chemicals: ChemicalOpt[] }) {
   );
 }
 
-export type ChemicalRow = { id: string; name: string; unitId: string; active: boolean; uses: number; replacementIntervalDays?: number | null; replacementIntervalMonths?: number | null; noticeDays?: number };
+export type ChemicalRow = { id: string; name: string; unitId: string; active: boolean; uses: number; replacementIntervalDays?: number | null; replacementIntervalMonths?: number | null; noticeDays?: number; stockStartDay?: string | null };
 
 /** Lili 2026-10-28 16:06 UTC: an inactive chemical is not offered for a dosing or a stock line; its history stays. */
 export function ChemicalActive({ chem }: { chem: ChemicalRow }) {
@@ -604,7 +686,7 @@ export function ChemicalEdit({ chem, units }: { chem: ChemicalRow; units: Opt[] 
   const tr = useTr();
   const startParts = intervalPartsOf({ replacementIntervalDays: chem.replacementIntervalDays ?? null, replacementIntervalMonths: chem.replacementIntervalMonths ?? null });
   // card 0f0e17d8: the timed values as the form holds them (a number and its unit; empty = not timed)
-  const start = { name: chem.name, unit: chem.unitId, interval: startParts ? String(startParts.value) : "", intervalUnit: (startParts?.unit ?? "week") as IntervalUnit, notice: String(chem.noticeDays ?? DEFAULT_NOTICE_DAYS) };
+  const start = { name: chem.name, unit: chem.unitId, interval: startParts ? String(startParts.value) : "", intervalUnit: (startParts?.unit ?? "week") as IntervalUnit, notice: String(chem.noticeDays ?? DEFAULT_NOTICE_DAYS), stockStart: chem.stockStartDay ?? "" };
   const [open, setOpen] = useState(false);
   const [f, setF] = useState(start);
   const [localErr, setLocalErr] = useState<string | null>(null);
@@ -626,6 +708,7 @@ export function ChemicalEdit({ chem, units }: { chem: ChemicalRow; units: Opt[] 
       </button>
     );
   const renamed = f.name.trim() !== chem.name;
+  const startChanged = f.stockStart !== start.stockStart && f.stockStart !== "";
   const unitChanged = f.unit !== chem.unitId;
   async function save() {
     const body: Record<string, unknown> = {};
@@ -653,6 +736,8 @@ export function ChemicalEdit({ chem, units }: { chem: ChemicalRow; units: Opt[] 
     const notice = Number(f.notice.trim());
     if (f.notice.trim() === "" || !Number.isInteger(notice) || notice < 0 || notice > 365) return setLocalErr(tr("Az előre-jelzés 0 és 365 közötti egész nap legyen."));
     if (notice !== (chem.noticeDays ?? DEFAULT_NOTICE_DAYS)) body.noticeDays = notice;
+    // card a824641c: the stock's start, corrected by an admin (logged on the server)
+    if (startChanged) body.stockStartDay = f.stockStart;
     if (await run(`/api/admin/chemicals/${chem.id}`, body, tr("Vegyszer módosítva."), "PATCH")) setOpen(false);
   }
   const timedChanged = f.interval !== start.interval || f.intervalUnit !== start.intervalUnit || f.notice !== start.notice;
@@ -682,12 +767,16 @@ export function ChemicalEdit({ chem, units }: { chem: ChemicalRow; units: Opt[] 
         {tr("Ennyi nappal előtte szóljon")}
         <input className="input" inputMode="numeric" style={{ width: 80 }} value={f.notice} onChange={(e) => setF({ ...f, notice: e.target.value })} aria-label={tr("Előre-jelzés napjai (szer)")} />
       </label>
+      <label className="field">
+        {tr("Készlet kezdete")}
+        <input className="input" type="date" value={f.stockStart} max={nowLocal().slice(0, 10)} onChange={(e) => setF({ ...f, stockStart: e.target.value })} aria-label={tr("Készlet kezdete (szer)")} />
+      </label>
       {localErr && (
         <span className="err" role="status">
           {localErr}
         </span>
       )}
-      <button className="btn" type="button" disabled={busy || !f.name.trim() || (!renamed && !unitChanged && !timedChanged)} onClick={() => void save()}>
+      <button className="btn" type="button" disabled={busy || !f.name.trim() || (!renamed && !unitChanged && !timedChanged && !startChanged)} onClick={() => void save()}>
         {tr("Mentés")}
       </button>
       <button className="btn btn-soft" type="button" disabled={busy} onClick={() => setOpen(false)}>
