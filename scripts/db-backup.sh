@@ -44,6 +44,12 @@ if [ "$ok" != 1 ]; then
   exit 1
 fi
 echo "restore check ok: measurement audit_entry app_user = $RESTORED"
+# the proof the live transfer's exclusion run asks for (card 6bc848a1): the dump's counts, after its restore check passed. A database
+# without the table (before its migration) only says so: the backup itself is good, the exclusion run will then refuse to start.
+set -- $RESTORED
+if ! psql -U "$USER_NAME" -d "$DB" -v ON_ERROR_STOP=1 -q -c "INSERT INTO backup_check (file, \"measurementRows\", \"auditRows\", \"userRows\") VALUES ('$(basename "$FILE")', $1, $2, $3)"; then
+  echo "backup_check row NOT written (is the migration applied?)" >&2
+fi
 
 # keep the newest $KEEP dumps
 ls -1t "$DIR"/"$DB"-*.dump 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r old; do rm -f "$old"; done
