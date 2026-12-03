@@ -293,6 +293,10 @@ export async function recordMovement(actor: Actor, raw: z.input<typeof intakeSch
   if (prior) return { replayed: true, id: prior.id };
   if (input.type === "INTAKE" && input.negative) throw new AppError(422, "INTAKE_NEGATIVE", "A bevételezés nem lehet negatív; a csökkentés korrekció.");
   return prisma.$transaction(async (tx) => {
+    // a dated opening locks the chemical for writing BEFORE toStockUnit's share lock (barracuda on #295): two openings at once would
+    // otherwise both pass the "no stock line yet" check under FOR SHARE, and the upgrade below would end in a deadlock's 500. This way the
+    // second waits here, then sees the first one's line and is the 409 START_SET.
+    if (input.startDay !== undefined) await tx.$queryRaw`SELECT "id" FROM "chemical" WHERE "id" = ${input.chemicalId}::uuid FOR NO KEY UPDATE`;
     const { chem, unit, value, inStock } = await toStockUnit(tx, input.chemicalId, input.quantity, input.unitId);
     // an inactive chemical takes no new stock line either (Lili 2026-10-28 16:06 UTC); its past ones stay
     if (!chem.active) throw new AppError(422, "CHEMICAL_INACTIVE", "Ez a vegyszer nem aktív.");
