@@ -58,7 +58,7 @@ export default async function DosingPage({ searchParams }: { searchParams: Promi
   const poolOpts = pools.map((p) => ({ id: p.id, name: pickValid(p.names, now)?.displayName ?? p.code }));
   const chemOpts: ChemicalOpt[] = stock
     .filter((c) => c.active)
-    .map((c) => ({ id: c.id, name: c.name, units: units.filter((u) => u.dimension === c.dimension).map((u) => ({ id: u.id, symbol: u.symbol })), stockStartDay: c.stockStartDay }));
+    .map((c) => ({ id: c.id, name: c.name, units: units.filter((u) => u.dimension === c.dimension).map((u) => ({ id: u.id, symbol: u.symbol })), stockStartDay: c.stockTracked ? c.stockStartDay : null }));
   const canRecord = level === "RECORD" || level === "ADMIN";
   const isAdmin = level === "ADMIN";
   return (
@@ -187,7 +187,7 @@ export default async function DosingPage({ searchParams }: { searchParams: Promi
                     </div>
                   )}
                   {/* Lili 2026-12-03 (card a824641c): where the stock begins, so the current figure can be read against it */}
-                  {c.stockStartDay && (
+                  {c.stockTracked && c.stockStartDay && (
                     <div className="hint" data-testid={`start-${c.id}`}>
                       {tr("kezdőkészlet {date}: {qty} {unit}", { date: formatDay(c.stockStartDay), qty: num(c.openingStock), unit: c.unit })}
                     </div>

@@ -609,11 +609,12 @@ export function MovementForm({ chemicals }: { chemicals: ChemicalOpt[] }) {
           </option>
         ))}
       </select>
+      {/* not a .field: the row's other boxes are bare too, and a lone labelled field would wrap the button off its line in English */}
       {opening && (
-        <label className="field">
-          {tr("Kezdőkészlet dátuma")}
+        <>
+          <span className="hint">{tr("Kezdőkészlet dátuma")}</span>
           <input className="input" type="date" value={startDay} max={nowLocal().slice(0, 10)} onChange={(e) => setStartDay(e.target.value)} aria-label={tr("Kezdőkészlet dátuma")} />
-        </label>
+        </>
       )}
       <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder={tr("Megjegyzés")} aria-label={tr("Készlet megjegyzés")} />
       <button

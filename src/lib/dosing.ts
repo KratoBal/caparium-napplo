@@ -284,7 +284,8 @@ export async function recordMovement(actor: Actor, raw: z.input<typeof intakeSch
       if (input.type !== "INTAKE") throw new AppError(422, "START_NOT_INTAKE", "Kezdődátuma csak a kezdőkészlet bevételezésének lehet.");
       const problem = stockStartProblem(input.startDay, today);
       if (problem) throw new AppError(422, "START_DAY", problem);
-      const lines = await tx.stockMovement.count({ where: { chemicalId: chem.id, status: "VALID" } });
+      // dosings alone (a timed pad, never stocked) do not make a stock: the first intake may still date it
+      const lines = await tx.stockMovement.count({ where: { chemicalId: chem.id, status: "VALID", type: { not: "USAGE" } } });
       if (chem.stockStartDay || lines > 0)
         throw new AppError(409, "START_SET", "Ennek a szernek már van készlete; a kezdés dátumát adminisztrátor a szer szerkesztésénél írhatja át.");
       startDay = input.startDay;
@@ -500,6 +501,8 @@ export async function stockLevels(now = new Date()) {
   const moves = await prisma.stockMovement.findMany({ where: { status: "VALID" }, select: { chemicalId: true, type: true, quantity: true, businessDay: true, createdAt: true } });
   // a set start (Chemical.stockStartDay, card a824641c) wins; without one the computed start, as before
   const computed = stockStarts(moves);
+  // a chemical with an intake or a correction, or a set start, keeps a stock; one only dosed (a timed pad) does not show a start
+  const stocked = new Set(moves.filter((m) => m.type !== "USAGE").map((m) => m.chemicalId));
   const starts = new Map(chems.map((c) => [c.id, effectiveStockStart(c.stockStartDay, computed.get(c.id))]));
   const weekFrom = dayToDate(addDays(today, -7));
   const monthFrom = dayToDate(addDays(today, -30));
@@ -537,9 +540,10 @@ export async function stockLevels(now = new Date()) {
         /** dosings and stock lines recorded with it: the stock unit changes only at zero */
         uses: c._count.dosings + c._count.movements,
         /** card a824641c: the day the stock begins ("YYYY-MM-DD"; null with no movement and no set day), whether someone set it, and
-         * the opening stock on that day */
+         * the opening stock on that day; stockTracked: the page shows the start (and asks before a dosing dated before it) only then */
         stockStartDay: start ? dateToDay(start) : null,
         stockStartSet: c.stockStartDay !== null,
+        stockTracked: c.stockStartDay !== null || stocked.has(c.id),
         openingStock: Math.round(own.opening * 10000) / 10000,
         level: Math.round(level * 10000) / 10000,
         negative: level < 0,

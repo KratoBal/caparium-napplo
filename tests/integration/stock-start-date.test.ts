@@ -38,7 +38,7 @@ describe("the opening stock with its own date (Lili's case)", () => {
   it("a chemical added today, opening stock dated 9 days back: a dosing after that day lowers the stock, one before it does not", async () => {
     const chem = await newChem("Kezdodatum szer");
     await recordMovement(f.admin, { requestId: rid(), chemicalId: chem, quantity: "10", unitId: unit.l, startDay: "2033-03-01" }, NOW);
-    expect(await row(chem)).toMatchObject({ level: 10, stockStartDay: "2033-03-01", stockStartSet: true, openingStock: 10 });
+    expect(await row(chem)).toMatchObject({ level: 10, stockStartDay: "2033-03-01", stockStartSet: true, stockTracked: true, openingStock: 10 });
     await dose(chem, "2033-03-03T09:00", "2", 1);
     expect(await row(chem)).toMatchObject({ level: 8, openingStock: 10 });
     // the day before the start: logged, the stock does not move
@@ -68,6 +68,16 @@ describe("the opening stock with its own date (Lili's case)", () => {
     await expectCode(recordMovement(f.admin, { requestId: rid(), chemicalId: old, quantity: "5", unitId: unit.l, startDay: "2033-03-01" }, later(1)), "START_SET");
     // an aquarist records no stock line at all (admin work, as before)
     await expectCode(recordMovement(f.aq1, { requestId: rid(), chemicalId: old, quantity: "5", unitId: unit.l, startDay: "2033-03-01" }, later(1)), "ADMIN_ONLY");
+  });
+});
+
+describe("a chemical only dosed so far (a timed pad) has no stock to show", () => {
+  it("its dosings give a computed start but no tracked stock; its first intake may still be dated, and the dosings from that day count", async () => {
+    const chem = await newChem("Kezdodatum csak adagolt szer");
+    await dose(chem, "2033-03-08T09:00", "1", 1);
+    expect(await row(chem)).toMatchObject({ stockTracked: false, stockStartSet: false, stockStartDay: "2033-03-08" });
+    await recordMovement(f.admin, { requestId: rid(), chemicalId: chem, quantity: "10", unitId: unit.l, startDay: "2033-03-05" }, later(2));
+    expect(await row(chem)).toMatchObject({ stockTracked: true, stockStartSet: true, stockStartDay: "2033-03-05", level: 9, openingStock: 10 });
   });
 });
 
