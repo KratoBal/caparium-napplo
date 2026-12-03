@@ -3,6 +3,7 @@
 // is the real pages: the admin gives a new chemical its timing, a dosing sets the pool's own interval, the home screen counts down, and the
 // check-off on the home screen is an ordinary dosing (a second row in the log).
 import { expect, test, type Page } from "@playwright/test";
+import { gotoAfterSave } from "../support/goto-after-save";
 import { daysBetween } from "../../src/lib/dose-schedule";
 import { addMonths } from "../../src/lib/time";
 
@@ -86,7 +87,7 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
   await expect(page.getByTestId("notice-timed").getByRole("status")).toHaveText("Kipipálva: az adagolás rögzítve, a készletből levonva.");
   // the check-off refreshes the page by itself: a goto while that refresh runs is "interrupted by another navigation" (CI #289, 2026-12-02)
   await page.waitForLoadState("networkidle");
-  await page.goto("/adagolas");
+  await gotoAfterSave(page, "/adagolas");
   await expect(log.getByRole("row").filter({ hasText: name })).toHaveCount(2);
   await expect(log.getByRole("row").filter({ hasText: name }).first()).toContainText("7 g");
 
@@ -108,7 +109,7 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
   await expect(page.getByTestId("notice-timed").getByRole("status")).toHaveText("Rendben: erre a párra nem jelzünk több cserét.");
   await expect(page.locator('[data-testid^="due-"]').filter({ hasText: name })).toHaveCount(0);
   await page.waitForLoadState("networkidle");
-  await page.goto("/adagolas");
+  await gotoAfterSave(page, "/adagolas");
   const back = page.getByTestId("dosing-form");
   await back.getByLabel("Medence", { exact: true }).selectOption({ label: "Sózó" });
   await back.getByLabel("Szer", { exact: true }).selectOption({ label: name });
@@ -116,7 +117,7 @@ test("a timed chemical: the dosing's own interval, the home countdown and the ch
   await back.getByTestId("not-in-use-toggle").click();
   await expect(back.getByTestId("dosing-not-in-use")).toContainText("Ennél a medencénél a csere jelzése él.");
   await page.waitForLoadState("networkidle");
-  await page.goto("/adagolas");
+  await gotoAfterSave(page, "/adagolas");
   await expect(page.locator('[data-testid^="due-"]').filter({ hasText: name })).toHaveCount(1);
   await page.goto("/adagolas");
 
@@ -162,7 +163,7 @@ test("the home list shows the three most urgent rows and the rest under + N tov�
     await expect(form.getByRole("status").first()).toHaveText("Adagolás mentve.");
   }
 
-  await page.goto("/adagolas");
+  await gotoAfterSave(page, "/adagolas");
   const box = page.getByTestId("notice-timed");
   const rows = box.locator('[data-testid^="due-"][data-late]');
   // three rows, the most urgent first: late by 5 days, today, then the nearest (due in 2 days); the fourth is behind the link
@@ -206,7 +207,7 @@ test("the home list is one box: a chemical at zero is a row with the Készlet li
   await fresh.getByRole("button", { name: "Felvétel" }).click();
   await expect(fresh.getByRole("status")).toHaveText("Vegyszer felvéve.");
 
-  await page.goto("/");
+  await gotoAfterSave(page, "/");
   const box = page.getByTestId("notice-timed");
   await expect(box.getByText("Mai teendők", { exact: true })).toBeVisible();
   // the cap is three rows: open the rest when there is one
@@ -259,7 +260,7 @@ test("a chemical timed in months: the list, the home countdown to the calendar m
   await expect(form.getByRole("status").first()).toHaveText("Adagolás mentve.");
 
   // 3. the home countdown: the days to the due day, by the same calendar rule
-  await page.goto("/adagolas");
+  await gotoAfterSave(page, "/adagolas");
   const item = page.locator('[data-testid^="due-"]').filter({ hasText: name });
   await expect(item).toContainText("Nagymedence");
   const left = daysBetween(budapestDay(0), addMonths(budapestDay(10), 1));
@@ -283,7 +284,7 @@ test("a chemical timed in months: the list, the home countdown to the calendar m
   // the editor closes on a saved change
   await expect(edit).toHaveCount(0);
   await page.waitForLoadState("networkidle");
-  await page.goto("/adagolas");
+  await gotoAfterSave(page, "/adagolas");
   await expect(page.getByTestId("stock").getByRole("row").filter({ hasText: name })).toContainText("2 hetente cserélendő");
   await expect(page.getByTestId("stock").getByRole("row").filter({ hasText: name })).not.toContainText("havonta");
 

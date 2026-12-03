@@ -1,5 +1,6 @@
 // The first working flow (feladat-4, 4. pont): login -> pool group -> record -> saved in the DB -> log.
 import { expect, test, type Page } from "@playwright/test";
+import { gotoAfterSave } from "../support/goto-after-save";
 import { PrismaClient } from "@prisma/client";
 import { readFileSync } from "node:fs";
 import { greetingFigure } from "../../src/lib/helper-notice";
@@ -298,7 +299,7 @@ test("admin corrects and invalidates an earlier day's measurement with a reason 
     await expect(page.getByTestId("banner")).toHaveText("Minden érték mentve.");
     await expect(page.getByTestId(`cell-${pool}-pH`)).toHaveValue("8,05");
 
-    await page.goto(`/naplo?tol=${yesterday}&ig=${yesterday}`);
+    await gotoAfterSave(page, `/naplo?tol=${yesterday}&ig=${yesterday}`);
     const row = page.getByTestId("log-table").getByRole("row").filter({ hasText: pool }).filter({ hasText: "pH" }).first();
     await row.getByRole("link").click();
     await page.waitForURL(/\/naplo\/[0-9a-f-]{36}$/);
@@ -372,7 +373,7 @@ test("settings: an admin changes a reference range and creates a user who can lo
   await expect(page.getByTestId("banner")).toHaveText("Minden érték mentve.");
   await expect(page.getByTestId(`cell-${pool}-NO3`)).toHaveClass(/out/);
 
-  await page.goto("/beallitasok");
+  await gotoAfterSave(page, "/beallitasok");
   await openAllSettings(page);
   const nu = page.getByTestId("new-user");
   await nu.getByLabel("Új felhasználónév").fill(login1);

@@ -3,6 +3,7 @@
 // The column says "Aktuális készlet", and the name has the opening stock under it. The server rule is measured in
 // tests/integration/stock-start-date.test.ts; here it is the real page.
 import { expect, test, type Page } from "@playwright/test";
+import { gotoAfterSave } from "../support/goto-after-save";
 
 const PASSWORD = process.env.SEED_TEST_PASSWORD ?? "";
 
@@ -74,7 +75,7 @@ test("an opening stock dated back counts the dosings after its day; one before i
   await expect(warning).toHaveCount(0);
   await expect(row.getByRole("cell").nth(1)).toHaveText("8 l");
   // in the log: the filter set to the start's week shows the row of 10-30
-  await page.goto(`/adagolas?tol=2026-10-30&ig=2026-10-30`);
+  await gotoAfterSave(page, `/adagolas?tol=2026-10-30&ig=2026-10-30`);
   await expect(page.getByTestId("dosing-log").getByRole("row").filter({ hasText: name })).toHaveCount(1);
 
   // cleanup: inactive, so the later specs' lists do not carry it
