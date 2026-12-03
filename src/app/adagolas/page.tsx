@@ -179,11 +179,13 @@ export default async function DosingPage({ searchParams }: { searchParams: Promi
               <InactiveRowShell key={c.id} id={c.id} active={c.active}>
                 <td>
                   {c.name}
-                  {c.replacementIntervalDays != null && (
+                  {(c.replacementIntervalDays != null || c.replacementIntervalMonths != null) && (
                     <div className="hint" data-testid={`timed-${c.id}`}>
-                      {c.replacementIntervalDays % 7 === 0
-                        ? tr("{n} hetente cserélendő", { n: c.replacementIntervalDays / 7 })
-                        : tr("{n} naponta cserélendő", { n: c.replacementIntervalDays })}
+                      {c.replacementIntervalMonths != null
+                        ? tr("{n} havonta cserélendő", { n: c.replacementIntervalMonths })
+                        : c.replacementIntervalDays! % 7 === 0
+                          ? tr("{n} hetente cserélendő", { n: c.replacementIntervalDays! / 7 })
+                          : tr("{n} naponta cserélendő", { n: c.replacementIntervalDays! })}
                     </div>
                   )}
                 </td>

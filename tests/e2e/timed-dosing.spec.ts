@@ -3,6 +3,8 @@
 // is the real pages: the admin gives a new chemical its timing, a dosing sets the pool's own interval, the home screen counts down, and the
 // check-off on the home screen is an ordinary dosing (a second row in the log).
 import { expect, test, type Page } from "@playwright/test";
+import { daysBetween } from "../../src/lib/dose-schedule";
+import { addMonths } from "../../src/lib/time";
 
 const PASSWORD = process.env.SEED_TEST_PASSWORD ?? "";
 
@@ -218,6 +220,74 @@ test("the home list is one box: a chemical at zero is a row with the Készlet li
 
   // cleanup: inactive, so the later specs' home list has no row of it
   await page.goto("/adagolas");
+  await page.getByRole("button", { name: `${name}: inaktiválás` }).click();
+  await expect(page.getByText("Inaktiválva.")).toBeVisible();
+});
+
+// Lili 2026-12-03 15:05 UTC: the replacement interval in calendar months. The rules (31 January + 1 month, the pair of columns, the bounds) are
+// measured in tests/unit/dose-schedule.test.ts, tests/unit/time.test.ts and tests/integration/timed-dosing.test.ts; here it is the real pages: a
+// new chemical is given a month interval, the dosing page lists it, the home countdown counts to the calendar month's due day, and the admin
+// changes it to weeks (the months are cleared, not kept beside the weeks).
+test("a chemical timed in months: the list, the home countdown to the calendar month, and the change to weeks", async ({ page }, info) => {
+  const name = `Havi szen ${info.project.name} ${info.retry} ${Date.now() % 100000}`;
+  toDeactivate.push(name);
+  await login(page, "teszt.admin");
+  await page.goto("/adagolas");
+
+  // 1. a new chemical: every 1 month, the notice 31 days (so a month's countdown is on the screen from the first day)
+  const fresh = page.getByTestId("new-chemical");
+  await fresh.getByLabel("Új vegyszer neve").fill(name);
+  await fresh.getByLabel("Készlet egysége").selectOption({ label: "g" });
+  await fresh.getByLabel("Új vegyszer csereideje", { exact: true }).fill("1");
+  await fresh.getByLabel("Új vegyszer csereidejének egysége").selectOption({ label: "hónap" });
+  await fresh.getByLabel("Új vegyszer előre-jelzése").fill("31");
+  await fresh.getByRole("button", { name: "Felvétel" }).click();
+  await expect(fresh.getByRole("status")).toHaveText("Vegyszer felvéve.");
+  const stockRow = page.getByTestId("stock").getByRole("row").filter({ hasText: name });
+  await expect(stockRow).toContainText("1 havonta cserélendő");
+
+  // 2. a dosing ten days back: the due day is that day plus one CALENDAR month (not 30 days)
+  const budapestDay = (back: number) =>
+    new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Budapest", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Date.now() - back * 86_400_000));
+  const form = page.getByTestId("dosing-form");
+  await form.getByLabel("Medence", { exact: true }).selectOption({ label: "Nagymedence" });
+  await form.getByLabel("Szer", { exact: true }).selectOption({ label: name });
+  await form.getByLabel("Mennyiség", { exact: true }).fill("9");
+  await form.getByLabel("Egység", { exact: true }).selectOption({ label: "g" });
+  await form.getByLabel("Időpont").fill(`${budapestDay(10)}T09:00`);
+  await form.getByRole("button", { name: "+ Adagolás mentése" }).click();
+  await expect(form.getByRole("status").first()).toHaveText("Adagolás mentve.");
+
+  // 3. the home countdown: the days to the due day, by the same calendar rule
+  await page.goto("/adagolas");
+  const item = page.locator('[data-testid^="due-"]').filter({ hasText: name });
+  await expect(item).toContainText("Nagymedence");
+  const left = daysBetween(budapestDay(0), addMonths(budapestDay(10), 1));
+  await expect(item.getByTestId("due-state")).toHaveText(left === 1 ? "1 nap" : `${left} nap`);
+
+  // 4. the dosing form shows the chemical's own interval as the pool's placeholder: 1, and the unit is chosen by the pool's own value
+  await page.goto("/adagolas");
+  const again = page.getByTestId("dosing-form");
+  await again.getByLabel("Medence", { exact: true }).selectOption({ label: "Nagymedence" });
+  await again.getByLabel("Szer", { exact: true }).selectOption({ label: name });
+  await expect(again.getByLabel("Csereidő ennél a medencénél")).toHaveAttribute("placeholder", "1");
+
+  // 5. the admin changes the chemical to every 2 weeks: the months are gone, the list says weeks
+  await page.getByRole("button", { name: `${name}: módosítás` }).click();
+  // the one open editor of the page (its id is the chemical's)
+  const edit = page.locator('[data-testid^="chemical-edit-"]');
+  await expect(edit.getByLabel("Csereidő egysége (szer)")).toHaveValue("month");
+  await edit.getByLabel("Csereidő (szer)").fill("2");
+  await edit.getByLabel("Csereidő egysége (szer)").selectOption({ label: "hét" });
+  await edit.getByRole("button", { name: "Mentés" }).click();
+  // the editor closes on a saved change
+  await expect(edit).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
+  await page.goto("/adagolas");
+  await expect(page.getByTestId("stock").getByRole("row").filter({ hasText: name })).toContainText("2 hetente cserélendő");
+  await expect(page.getByTestId("stock").getByRole("row").filter({ hasText: name })).not.toContainText("havonta");
+
+  // cleanup: inactive, so the later specs' home screen has no countdown
   await page.getByRole("button", { name: `${name}: inaktiválás` }).click();
   await expect(page.getByText("Inaktiválva.")).toBeVisible();
 });

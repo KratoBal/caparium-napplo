@@ -1,6 +1,6 @@
 // The timed dosing rules (card 0f0e17d8): the effective values, the due day and the countdown states.
 import { describe, expect, it } from "vitest";
-import { DEFAULT_NOTICE_DAYS, daysBetween, dueDayOf, effectiveSchedule, intervalParts, intervalToDays, scheduleState } from "@/lib/dose-schedule";
+import { DEFAULT_NOTICE_DAYS, daysBetween, dueDayOf, dueDayOfSchedule, effectiveSchedule, intervalFromInput, intervalParts, intervalPartsOf, intervalToDays, scheduleState } from "@/lib/dose-schedule";
 
 const chem = (replacementIntervalDays: number | null, noticeDays = DEFAULT_NOTICE_DAYS) => ({ replacementIntervalDays, noticeDays });
 
@@ -88,5 +88,62 @@ describe("the interval as a person writes it", () => {
     expect(intervalToDays(-3, "day")).toBeNull();
     expect(intervalToDays(522, "week")).toBeNull();
     expect(intervalToDays(521, "week")).toBe(3647);
+  });
+});
+
+// Lili 2026-12-03: the interval in calendar months, next to days.
+describe("a month interval (Lili 2026-12-03)", () => {
+  const months = (replacementIntervalMonths: number | null, replacementIntervalDays: number | null = null, noticeDays = DEFAULT_NOTICE_DAYS) => ({ replacementIntervalDays, replacementIntervalMonths, noticeDays });
+
+  it("a chemical with months is timed in months, and the days shape is as it was (no months key at all)", () => {
+    expect(effectiveSchedule(months(3), null)).toEqual({ intervalMonths: 3, noticeDays: 5 });
+    expect(effectiveSchedule(chem(28), null)).toEqual({ intervalDays: 28, noticeDays: 5 });
+    expect(effectiveSchedule(months(null), null)).toBeNull();
+  });
+
+  it("a pool's interval replaces the chemical's AS A WHOLE, in either direction", () => {
+    // months on the chemical, days on the pool: the pool's days count, the chemical's months do not leak in
+    expect(effectiveSchedule(months(3), { replacementIntervalDays: 14, noticeDays: null })).toEqual({ intervalDays: 14, noticeDays: 5 });
+    // days on the chemical, months on the pool
+    expect(effectiveSchedule(chem(28), { replacementIntervalDays: null, replacementIntervalMonths: 2, noticeDays: null })).toEqual({ intervalMonths: 2, noticeDays: 5 });
+    // a pool with neither: the chemical's months count
+    expect(effectiveSchedule(months(3), { replacementIntervalDays: null, replacementIntervalMonths: null, noticeDays: 2 })).toEqual({ intervalMonths: 3, noticeDays: 2 });
+  });
+
+  it("a pool that no longer uses the chemical counts nothing, months or not", () => {
+    expect(effectiveSchedule(months(3), { replacementIntervalDays: null, replacementIntervalMonths: 1, noticeDays: null, notInUse: true })).toBeNull();
+  });
+
+  it("the due day of a month interval is a calendar month, not 30 days; a days interval is unchanged", () => {
+    expect(dueDayOfSchedule("2027-01-31", { intervalMonths: 1, noticeDays: 5 })).toBe("2027-02-28");
+    expect(dueDayOfSchedule("2028-01-31", { intervalMonths: 1, noticeDays: 5 })).toBe("2028-02-29");
+    expect(dueDayOfSchedule("2026-12-15", { intervalMonths: 1, noticeDays: 5 })).toBe("2027-01-15");
+    // 30 days from 31 January would be 2 March: the month interval is not that
+    expect(dueDayOfSchedule("2027-01-31", { intervalDays: 30, noticeDays: 5 })).toBe("2027-03-02");
+    expect(dueDayOfSchedule("2026-12-01", { intervalDays: 28, noticeDays: 5 })).toBe(dueDayOf("2026-12-01", 28));
+  });
+
+  it("the count follows the month due day: the countdown and the late days", () => {
+    const due = dueDayOfSchedule("2027-01-31", { intervalMonths: 1, noticeDays: 5 });
+    expect(scheduleState("2027-02-22", due, 5)).toEqual({ kind: "HIDDEN" });
+    expect(scheduleState("2027-02-23", due, 5)).toEqual({ kind: "COUNTDOWN", daysLeft: 5 });
+    expect(scheduleState("2027-02-28", due, 5)).toEqual({ kind: "TODAY" });
+    expect(scheduleState("2027-03-02", due, 5)).toEqual({ kind: "OVERDUE", daysLate: 2 });
+  });
+
+  it("as a person writes it: months are months, whatever the number", () => {
+    expect(intervalPartsOf({ replacementIntervalDays: null, replacementIntervalMonths: 7 })).toEqual({ value: 7, unit: "month" });
+    expect(intervalPartsOf({ replacementIntervalDays: 28, replacementIntervalMonths: null })).toEqual({ value: 4, unit: "week" });
+    expect(intervalPartsOf({ replacementIntervalDays: 10 })).toEqual({ value: 10, unit: "day" });
+    expect(intervalPartsOf({ replacementIntervalDays: null, replacementIntervalMonths: null })).toBeNull();
+  });
+
+  it("a number and a unit become exactly one of the two columns, in the bounds (3650 days, 120 months)", () => {
+    expect(intervalFromInput(3, "month")).toEqual({ replacementIntervalDays: null, replacementIntervalMonths: 3 });
+    expect(intervalFromInput(4, "week")).toEqual({ replacementIntervalDays: 28, replacementIntervalMonths: null });
+    expect(intervalFromInput(10, "day")).toEqual({ replacementIntervalDays: 10, replacementIntervalMonths: null });
+    expect(intervalFromInput(120, "month")).not.toBeNull();
+    for (const bad of [0, -1, 1.5, 121]) expect(intervalFromInput(bad, "month"), String(bad)).toBeNull();
+    expect(intervalFromInput(522, "week")).toBeNull();
   });
 });

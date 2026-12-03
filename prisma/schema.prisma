@@ -1368,6 +1368,9 @@ model Chemical {
   // every x weeks). replacementIntervalDays null = the chemical is not timed; noticeDays = how many days before the due day the
   // home page starts the countdown (default 5). Both can be overridden for one pool (ChemicalPoolSchedule).
   replacementIntervalDays Int?
+  // Lili 2026-12-03: the interval can also be given in CALENDAR MONTHS (a week does not always fall on the calendar). Either this or the
+  // days column is set, never both (CHECK); the existing rows keep their days.
+  replacementIntervalMonths Int?
   noticeDays              Int             @default(5)
   createdAt   DateTime        @default(now()) @db.Timestamptz(3)
   stockUnit   Unit            @relation(fields: [stockUnitId], references: [id])
@@ -1387,6 +1390,7 @@ model ChemicalPoolSchedule {
   chemicalId              String    @db.Uuid
   poolId                  String    @db.Uuid
   replacementIntervalDays Int?
+  replacementIntervalMonths Int?
   noticeDays              Int?
   // "Itt már nem használjuk" (review of #284, acrobot 2026-12-01): this chemical is no longer used in this pool, so nothing is counted down
   // for the pair, whatever the intervals say. The row and its history stay; turning it back on is one click on the dosing page.

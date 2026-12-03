@@ -270,3 +270,156 @@ describe("\"Itt már nem használjuk\" (review of #284): a pool switches one che
     await expectCode(setPoolNotInUse(f.aq1, { requestId: rid(), chemicalId: c.id, poolId: crypto.randomUUID(), notInUse: true }), "POOL_NOT_FOUND");
   });
 });
+
+// Lili 2026-12-03 15:05 UTC: the replacement interval in calendar months, next to days. A row holds days OR months; the due day is the last
+// valid dosing plus N calendar months (31 January + 1 month = 28 February); the home page, the notice and the pool's override follow it.
+async function monthChemical(months: number, noticeDays?: number) {
+  counter += 1;
+  const name = `Teszt szén hó ${process.pid}-${counter}`;
+  const r = (await createChemical(f.admin, { requestId: rid(), name, stockUnitId: unit.g, replacementIntervalMonths: months, ...(noticeDays !== undefined ? { noticeDays } : {}) })) as { id: string };
+  return { id: r.id, name };
+}
+const chemRow = (id: string) => prisma.chemical.findUniqueOrThrow({ where: { id } });
+
+describe("a month interval (Lili 2026-12-03): stored as months, never together with days", () => {
+  it("a chemical is created with months only, and the list of stock levels shows them", async () => {
+    const c = await monthChemical(3);
+    expect(await chemRow(c.id)).toMatchObject({ replacementIntervalMonths: 3, replacementIntervalDays: null, noticeDays: 5 });
+    const level = (await stockLevels(noon("2026-12-03"))).find((l) => l.id === c.id)!;
+    expect([level.replacementIntervalMonths, level.replacementIntervalDays]).toEqual([3, null]);
+  });
+
+  it("switching between weeks and months writes the pair as a whole: the other column is cleared, the audit says both", async () => {
+    const c = await timedChemical(28);
+    await updateChemical(f.admin, c.id, { requestId: rid(), replacementIntervalMonths: 2, replacementIntervalDays: null });
+    expect(await chemRow(c.id)).toMatchObject({ replacementIntervalMonths: 2, replacementIntervalDays: null });
+    const audit = await prisma.auditEntry.findFirstOrThrow({ where: { entityType: "Chemical", entityId: c.id }, orderBy: { id: "desc" } });
+    expect(audit.changes).toMatchObject({ replacementIntervalDays: { before: 28, after: null }, replacementIntervalMonths: { before: null, after: 2 } });
+    // a client that sends only the days (it does not know the months) gets a valid row: the months are cleared, not kept beside the days
+    await updateChemical(f.admin, c.id, { requestId: rid(), replacementIntervalDays: 14 });
+    expect(await chemRow(c.id)).toMatchObject({ replacementIntervalMonths: null, replacementIntervalDays: 14 });
+    // not timed any more: both go
+    await updateChemical(f.admin, c.id, { requestId: rid(), replacementIntervalMonths: 5, replacementIntervalDays: null });
+    await updateChemical(f.admin, c.id, { requestId: rid(), replacementIntervalMonths: null, replacementIntervalDays: null });
+    expect(await chemRow(c.id)).toMatchObject({ replacementIntervalMonths: null, replacementIntervalDays: null });
+    // the same months again is no change
+    const d = await monthChemical(6);
+    await expectCode(updateChemical(f.admin, d.id, { requestId: rid(), replacementIntervalMonths: 6, replacementIntervalDays: null }), "NO_CHANGE");
+  });
+
+  it("the bounds (1 to 120 months) and the either-or hold in the schema and in the database", async () => {
+    const c = await monthChemical(3);
+    for (const bad of [0, -1, 121, 1.5]) expect(() => updateChemicalSchema.parse({ requestId: rid(), replacementIntervalMonths: bad }), String(bad)).toThrow();
+    expect(() => updateChemicalSchema.parse({ requestId: rid(), replacementIntervalMonths: 120 })).not.toThrow();
+    // both given: refused, with the plain text
+    expect(() => updateChemicalSchema.parse({ requestId: rid(), replacementIntervalMonths: 2, replacementIntervalDays: 7 })).toThrow(/napban vagy hónapban/);
+    expect(() => dosingSchema.parse({ requestId: rid(), poolId: f.pool("SOZO"), chemicalId: c.id, quantity: "1", unitId: unit.g, schedule: { replacementIntervalMonths: 2, replacementIntervalDays: 7 } })).toThrow(/napban vagy hónapban/);
+    expect(() => dosingSchema.parse({ requestId: rid(), poolId: f.pool("SOZO"), chemicalId: c.id, quantity: "1", unitId: unit.g, schedule: { replacementIntervalMonths: 121 } })).toThrow();
+    // a writer that skips the schema: the database refuses a row with both, and a month count out of bounds, on the chemical and on the pool's row
+    await expect(prisma.$executeRawUnsafe(`UPDATE "chemical" SET "replacementIntervalDays" = 7 WHERE "id" = '${c.id}'::uuid`)).rejects.toThrow(/chemical_interval_unit/);
+    await expect(prisma.$executeRawUnsafe(`UPDATE "chemical" SET "replacementIntervalMonths" = 121 WHERE "id" = '${c.id}'::uuid`)).rejects.toThrow(/chemical_interval_unit/);
+    await expect(prisma.$executeRawUnsafe(`UPDATE "chemical" SET "replacementIntervalMonths" = 0 WHERE "id" = '${c.id}'::uuid`)).rejects.toThrow(/chemical_interval_unit/);
+    await dose(c.id, "2026-12-01", "SOZO", "50", { schedule: { replacementIntervalMonths: 2 } });
+    await expect(prisma.$executeRawUnsafe(`UPDATE "chemical_pool_schedule" SET "replacementIntervalDays" = 7 WHERE "chemicalId" = '${c.id}'::uuid`)).rejects.toThrow(/chemical_pool_schedule_interval_unit/);
+  });
+
+  it("a chemical created with both is refused, and the existing day rows are untouched by the migration (days stay days)", async () => {
+    await expect(createChemical(f.admin, { requestId: rid(), name: "x", stockUnitId: unit.g, replacementIntervalDays: 7, replacementIntervalMonths: 1 })).rejects.toThrow(/napban vagy hónapban/);
+    const old = await timedChemical(28);
+    expect(await chemRow(old.id)).toMatchObject({ replacementIntervalDays: 28, replacementIntervalMonths: null });
+  });
+});
+
+describe("the due list follows a month interval (calendar month, month end)", () => {
+  it("31 January + 1 month is due on 28 February: nothing before the notice, 5..1, then MA, then late", async () => {
+    const c = await monthChemical(1);
+    await dose(c.id, "2027-01-31", "SOZO");
+    expect(await due("2027-02-22", c.id)).toEqual([]);
+    const five = (await due("2027-02-23", c.id))[0]!;
+    expect([five.dueDay, five.intervalMonths, five.intervalDays, five.state]).toEqual(["2027-02-28", 1, null, { kind: "COUNTDOWN", daysLeft: 5 }]);
+    expect((await due("2027-02-27", c.id))[0]!.state).toEqual({ kind: "COUNTDOWN", daysLeft: 1 });
+    expect((await due("2027-02-28", c.id))[0]!.state).toEqual({ kind: "TODAY" });
+    expect((await due("2027-03-02", c.id))[0]!.state).toEqual({ kind: "OVERDUE", daysLate: 2 });
+  });
+
+  it("it is a calendar month, not 30 days: the same dosing day gives a different due day than a 30 day interval", async () => {
+    const months = await monthChemical(1);
+    const days = await timedChemical(30);
+    await dose(months.id, "2026-12-15", "SOZO");
+    await dose(days.id, "2026-12-15", "SOZO");
+    expect((await due("2027-01-15", months.id))[0]).toMatchObject({ dueDay: "2027-01-15", state: { kind: "TODAY" } });
+    expect((await due("2027-01-14", days.id))[0]).toMatchObject({ dueDay: "2027-01-14", state: { kind: "TODAY" } });
+  });
+
+  it("a leap year: 31 January 2028 + 1 month is 29 February", async () => {
+    const c = await monthChemical(1);
+    await dose(c.id, "2028-01-31", "SOZO");
+    expect((await due("2028-02-29", c.id))[0]).toMatchObject({ dueDay: "2028-02-29", state: { kind: "TODAY" } });
+  });
+
+  it("the notice days of the chemical start the count that many days before the month due day", async () => {
+    const c = await monthChemical(2, 2);
+    await dose(c.id, "2026-12-10", "SOZO");
+    expect(await due("2027-02-07", c.id)).toEqual([]);
+    expect((await due("2027-02-08", c.id))[0]!.state).toEqual({ kind: "COUNTDOWN", daysLeft: 2 });
+  });
+
+  it("the check-off is an ordinary dosing: the count restarts from it, by months again", async () => {
+    const c = await monthChemical(1);
+    await dose(c.id, "2026-12-01", "SOZO");
+    expect((await due("2027-01-02", c.id))[0]!.state).toEqual({ kind: "OVERDUE", daysLate: 1 });
+    await dose(c.id, "2027-01-02", "SOZO");
+    expect(await due("2027-01-02", c.id)).toEqual([]);
+    expect((await due("2027-02-02", c.id))[0]!.state).toEqual({ kind: "TODAY" });
+  });
+});
+
+describe("a pool's own interval in months", () => {
+  it("a pool's months override the chemical's days for that pool only, and the other pool keeps its own", async () => {
+    const c = await timedChemical(28);
+    await dose(c.id, "2026-12-15", "SOZO", "50", { schedule: { replacementIntervalMonths: 2 } });
+    await dose(c.id, "2026-12-15", "NAGY");
+    const row = await prisma.chemicalPoolSchedule.findFirstOrThrow({ where: { chemicalId: c.id, poolId: f.pool("SOZO") } });
+    expect([row.replacementIntervalMonths, row.replacementIntervalDays]).toEqual([2, null]);
+    // SOZO is due on 15 February (2 calendar months), NAGY on 12 January (28 days)
+    expect((await due("2027-02-15", c.id)).find((d) => d.poolId === f.pool("SOZO"))).toMatchObject({ dueDay: "2027-02-15", intervalMonths: 2, state: { kind: "TODAY" } });
+    expect((await due("2027-01-12", c.id)).find((d) => d.poolId === f.pool("NAGY"))).toMatchObject({ dueDay: "2027-01-12", intervalDays: 28, state: { kind: "TODAY" } });
+    expect((await due("2027-01-12", c.id)).find((d) => d.poolId === f.pool("SOZO"))).toBeUndefined();
+  });
+
+  it("a chemical with months and a pool with days: the pool's days count, and a null takes the chemical's months back", async () => {
+    const c = await monthChemical(3);
+    await dose(c.id, "2026-12-01", "SOZO", "50", { schedule: { replacementIntervalDays: 14 } });
+    expect((await due("2026-12-15", c.id))[0]).toMatchObject({ dueDay: "2026-12-15", intervalDays: 14, intervalMonths: null });
+    // the next dosing clears the pool's days: the chemical's 3 months count again
+    await dose(c.id, "2026-12-15", "SOZO", "50", { schedule: { replacementIntervalDays: null } });
+    const row = await prisma.chemicalPoolSchedule.findFirstOrThrow({ where: { chemicalId: c.id, poolId: f.pool("SOZO") } });
+    expect([row.replacementIntervalDays, row.replacementIntervalMonths]).toEqual([null, null]);
+    expect((await due("2027-03-15", c.id))[0]).toMatchObject({ dueDay: "2027-03-15", intervalMonths: 3 });
+  });
+
+  it("a pool's months make a chemical without an interval of its own timed in that pool only", async () => {
+    const c = await timedChemical(undefined);
+    await dose(c.id, "2026-12-01", "SOZO", "50", { schedule: { replacementIntervalMonths: 1 } });
+    await dose(c.id, "2026-12-01", "NAGY");
+    expect((await due("2027-01-01", c.id)).map((d) => d.poolId)).toEqual([f.pool("SOZO")]);
+  });
+
+  it("the audit of the dosing names the months, before and after; an unchanged value writes nothing", async () => {
+    const c = await timedChemical(28);
+    const first = await dose(c.id, "2026-12-01", "SOZO", "50", { schedule: { replacementIntervalMonths: 3 } });
+    const entry = await prisma.auditEntry.findFirstOrThrow({ where: { entityType: "Dosing", entityId: first.dosingId } });
+    expect(entry.changes).toMatchObject({ poolIntervalMonths: { before: null, after: 3 } });
+    const same = await dose(c.id, "2026-12-02", "SOZO", "50", { schedule: { replacementIntervalMonths: 3 } });
+    const entry2 = await prisma.auditEntry.findFirstOrThrow({ where: { entityType: "Dosing", entityId: same.dosingId } });
+    expect(Object.keys(entry2.changes as object)).not.toContain("poolIntervalMonths");
+  });
+
+  it("\"Itt már nem használjuk\" holds for a month interval as for a days one", async () => {
+    const c = await monthChemical(1);
+    await dose(c.id, "2026-12-01", "SOZO");
+    expect((await due("2027-01-01", c.id)).length).toBe(1);
+    await setPoolNotInUse(f.admin, { requestId: rid(), chemicalId: c.id, poolId: f.pool("SOZO"), notInUse: true }, noon("2026-12-02"));
+    expect(await due("2027-01-01", c.id)).toEqual([]);
+  });
+});

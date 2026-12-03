@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, businessDayOf, EXCEL_DATE_FORMAT, formatDateTime, formatDay, formatPeriod, localTimeOf, resolveLocalDateTime, weekdayLetter, weekdayLetterIn, weekLetters } from "@/lib/time";
+import { addDays, addMonths, businessDayOf, EXCEL_DATE_FORMAT, formatDateTime, formatDay, formatPeriod, localTimeOf, resolveLocalDateTime, weekdayLetter, weekdayLetterIn, weekLetters } from "@/lib/time";
 
 describe("business day (K2: Europe/Budapest, midnight boundary)", () => {
   it("summer: 23:59 local is still the same day, 00:00 local is the next", () => {
@@ -88,5 +88,41 @@ describe("the day's letter (Lili 2026-10-29, package item 7)", () => {
     expect(["2026-10-26", "2026-11-01"].map((d) => weekdayLetterIn("en", d))).toEqual(["Mo", "Su"]);
     expect(weekLetters("hu")).toEqual(["H", "K", "Sze", "Cs", "P", "Szo", "V"]);
     expect(weekLetters("en")).toEqual(["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]);
+  });
+});
+
+// Lili 2026-12-03: the replacement interval in calendar months. The same day of the target month; a day the target month lacks becomes its
+// last day; the last day of a month stays the last day of the target month.
+describe("addMonths: calendar months, month ends", () => {
+  it("the same day of the next month", () => {
+    expect(addMonths("2026-12-15", 1)).toBe("2027-01-15");
+    expect(addMonths("2026-01-15", 1)).toBe("2026-02-15");
+    expect(addMonths("2026-12-01", 3)).toBe("2027-03-01");
+  });
+
+  it("31 January + 1 month is the last day of February, in a leap year too", () => {
+    expect(addMonths("2027-01-31", 1)).toBe("2027-02-28");
+    expect(addMonths("2028-01-31", 1)).toBe("2028-02-29");
+    expect(addMonths("2027-01-30", 1)).toBe("2027-02-28");
+    expect(addMonths("2027-01-29", 1)).toBe("2027-02-28");
+  });
+
+  it("the last day of a month stays the last day of the target month, also when the target month is longer", () => {
+    expect(addMonths("2027-02-28", 1)).toBe("2027-03-31");
+    expect(addMonths("2028-02-29", 12)).toBe("2029-02-28");
+    expect(addMonths("2026-04-30", 1)).toBe("2026-05-31");
+    expect(addMonths("2026-10-31", 4)).toBe("2027-02-28");
+  });
+
+  it("a day that exists in the target month is kept, not pulled to the month end", () => {
+    expect(addMonths("2027-01-28", 1)).toBe("2027-02-28");
+    expect(addMonths("2026-04-29", 1)).toBe("2026-05-29");
+  });
+
+  it("crosses years, and ten years is 120 months", () => {
+    expect(addMonths("2026-11-30", 3)).toBe("2027-02-28");
+    expect(addMonths("2026-12-31", 2)).toBe("2027-02-28");
+    expect(addMonths("2026-12-03", 120)).toBe("2036-12-03");
+    expect(addMonths("2026-12-03", 13)).toBe("2028-01-03");
   });
 });
