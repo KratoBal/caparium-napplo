@@ -140,19 +140,18 @@ export function addDays(day: string, n: number): string {
 }
 
 /**
- * A calendar month added to a business day (Lili 2026-12-03, the chemicals' replacement interval in months). The same day of the target
- * month; a day the target month does not have becomes its last day (31 January + 1 month = 28 February, 29 in a leap year), and the last
- * day of a month stays the last day of the target month (28 February + 1 month = 31 March), so a month-end dosing is due at month end.
+ * A calendar month added to a business day (Lili 2026-12-03, the chemicals' replacement interval in months): the same day of the target
+ * month, and a day the target month does not have becomes its last day (31 January + 1 month = 28 February, 29 in a leap year). That is
+ * the usual calendar calculation: the day is only cut where it is missing, a month end is not carried on to the next month's end
+ * (28 February + 1 month = 28 March), so whoever replaces on the 28th expects the next one on the 28th.
  */
 export function addMonths(day: string, n: number): string {
   const d = dayToDate(day);
-  const lastOfSource = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
   const monthIndex = d.getUTCMonth() + n;
   const year = d.getUTCFullYear() + Math.floor(monthIndex / 12);
   const month = ((monthIndex % 12) + 12) % 12;
   const lastOfTarget = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  const target = d.getUTCDate() === lastOfSource ? lastOfTarget : Math.min(d.getUTCDate(), lastOfTarget);
-  return dateToDay(new Date(Date.UTC(year, month, target)));
+  return dateToDay(new Date(Date.UTC(year, month, Math.min(d.getUTCDate(), lastOfTarget))));
 }
 
 function pad(n: number): string {

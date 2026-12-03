@@ -118,6 +118,8 @@ describe("a month interval (Lili 2026-12-03)", () => {
     expect(dueDayOfSchedule("2027-01-31", { intervalMonths: 1, noticeDays: 5 })).toBe("2027-02-28");
     expect(dueDayOfSchedule("2028-01-31", { intervalMonths: 1, noticeDays: 5 })).toBe("2028-02-29");
     expect(dueDayOfSchedule("2026-12-15", { intervalMonths: 1, noticeDays: 5 })).toBe("2027-01-15");
+    // a month end is not carried on: replaced on 28 February, the next one is on 28 March (not the 31st)
+    expect(dueDayOfSchedule("2027-02-28", { intervalMonths: 1, noticeDays: 5 })).toBe("2027-03-28");
     // 30 days from 31 January would be 2 March: the month interval is not that
     expect(dueDayOfSchedule("2027-01-31", { intervalDays: 30, noticeDays: 5 })).toBe("2027-03-02");
     expect(dueDayOfSchedule("2026-12-01", { intervalDays: 28, noticeDays: 5 })).toBe(dueDayOf("2026-12-01", 28));

@@ -330,7 +330,7 @@ describe("a month interval (Lili 2026-12-03): stored as months, never together w
   });
 });
 
-describe("the due list follows a month interval (calendar month, month end)", () => {
+describe("the due list follows a month interval (calendar month, a missing day is cut)", () => {
   it("31 January + 1 month is due on 28 February: nothing before the notice, 5..1, then MA, then late", async () => {
     const c = await monthChemical(1);
     await dose(c.id, "2027-01-31", "SOZO");
@@ -349,6 +349,13 @@ describe("the due list follows a month interval (calendar month, month end)", ()
     await dose(days.id, "2026-12-15", "SOZO");
     expect((await due("2027-01-15", months.id))[0]).toMatchObject({ dueDay: "2027-01-15", state: { kind: "TODAY" } });
     expect((await due("2027-01-14", days.id))[0]).toMatchObject({ dueDay: "2027-01-14", state: { kind: "TODAY" } });
+  });
+
+  it("a month end is not carried on: a dosing on 28 February is due on 28 March, not the 31st", async () => {
+    const c = await monthChemical(1);
+    await dose(c.id, "2027-02-28", "SOZO");
+    expect(await due("2027-03-22", c.id)).toEqual([]);
+    expect((await due("2027-03-28", c.id))[0]).toMatchObject({ dueDay: "2027-03-28", state: { kind: "TODAY" } });
   });
 
   it("a leap year: 31 January 2028 + 1 month is 29 February", async () => {

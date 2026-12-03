@@ -92,8 +92,8 @@ describe("the day's letter (Lili 2026-10-29, package item 7)", () => {
 });
 
 // Lili 2026-12-03: the replacement interval in calendar months. The same day of the target month; a day the target month lacks becomes its
-// last day; the last day of a month stays the last day of the target month.
-describe("addMonths: calendar months, month ends", () => {
+// last day. The day is only cut where it is missing: a month end is NOT carried on to the next month's end.
+describe("addMonths: calendar months, a missing day is cut", () => {
   it("the same day of the next month", () => {
     expect(addMonths("2026-12-15", 1)).toBe("2027-01-15");
     expect(addMonths("2026-01-15", 1)).toBe("2026-02-15");
@@ -107,14 +107,17 @@ describe("addMonths: calendar months, month ends", () => {
     expect(addMonths("2027-01-29", 1)).toBe("2027-02-28");
   });
 
-  it("the last day of a month stays the last day of the target month, also when the target month is longer", () => {
-    expect(addMonths("2027-02-28", 1)).toBe("2027-03-31");
-    expect(addMonths("2028-02-29", 12)).toBe("2029-02-28");
-    expect(addMonths("2026-04-30", 1)).toBe("2026-05-31");
+  it("a month end is NOT carried on: 28 February + 1 month is 28 March, not 31 March (whoever replaces on the 28th expects the 28th)", () => {
+    expect(addMonths("2027-02-28", 1)).toBe("2027-03-28");
+    expect(addMonths("2028-02-29", 1)).toBe("2028-03-29");
+    expect(addMonths("2026-04-30", 1)).toBe("2026-05-30");
+    expect(addMonths("2026-06-30", 3)).toBe("2026-09-30");
+    // the day goes where it exists and is cut where it does not
     expect(addMonths("2026-10-31", 4)).toBe("2027-02-28");
+    expect(addMonths("2028-02-29", 12)).toBe("2029-02-28");
   });
 
-  it("a day that exists in the target month is kept, not pulled to the month end", () => {
+  it("a day that exists in the target month is kept", () => {
     expect(addMonths("2027-01-28", 1)).toBe("2027-02-28");
     expect(addMonths("2026-04-29", 1)).toBe("2026-05-29");
   });

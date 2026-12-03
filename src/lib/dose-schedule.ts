@@ -46,7 +46,7 @@ export function dueDayOf(lastDosingDay: string, intervalDays: number): string {
   return addDays(lastDosingDay, intervalDays);
 }
 
-/** The same for an effective schedule: days are added as days, months as calendar months (addMonths: a month-end stays a month-end). */
+/** The same for an effective schedule: days are added as days, months as calendar months (addMonths: the same day, cut to the last day where the month lacks it). */
 export function dueDayOfSchedule(lastDosingDay: string, schedule: Effective): string {
   return schedule.intervalMonths !== undefined ? addMonths(lastDosingDay, schedule.intervalMonths) : addDays(lastDosingDay, schedule.intervalDays);
 }
