@@ -15,7 +15,7 @@ import { ensureJournalDay, FIRST_NAME_FROM, moduleLevel, monogramResolver, nameA
 import { requireReason } from "./reasons";
 import type { Actor } from "./measurements";
 import { closedAt } from "./measurements";
-import { MAX_INTERVAL_DAYS, MAX_NOTICE_DAYS } from "./dose-schedule";
+import { MAX_INTERVAL_DAYS, MAX_INTERVAL_MONTHS, MAX_NOTICE_DAYS } from "./dose-schedule";
 import { canCreate, canModify, effectiveNow } from "./permissions";
 import { stockStartDay } from "./stock-start";
 import { addDays, businessDayOf, dateToDay, dayToDate, resolveLocalDateTime } from "./time";
@@ -48,6 +48,21 @@ export async function toStockUnit(tx: Tx, chemicalId: string, quantity: string, 
   return { chem, unit, value: v, inStock: inStock.toFixed(4).replace(/\.?0+$/, "") };
 }
 
+// Lili 2026-12-03: a replacement interval is in days (a week is seven) OR in calendar months, never both. The keys are written as a pair:
+// when either is present the interval is replaced as a whole by what was given (the absent one is null), so a client that sends only the
+// days after the months existed still gets a valid row.
+const intervalDaysField = z.number().int().min(1, "A csereidő legalább 1 nap.").max(MAX_INTERVAL_DAYS, "A csereidő legfeljebb tíz év.");
+const intervalMonthsField = z.number().int().min(1, "A csereidő legalább 1 hónap.").max(MAX_INTERVAL_MONTHS, "A csereidő legfeljebb tíz év.");
+const NOT_BOTH_UNITS = "A csereidő napban vagy hónapban adható meg, nem mindkettőben.";
+
+type IntervalKeys = { replacementIntervalDays?: number | null; replacementIntervalMonths?: number | null };
+
+/** The interval an input asks for as a whole pair, or undefined when it leaves the interval alone. */
+function intervalChange(input: IntervalKeys): { days: number | null; months: number | null } | undefined {
+  if (input.replacementIntervalDays === undefined && input.replacementIntervalMonths === undefined) return undefined;
+  return { days: input.replacementIntervalDays ?? null, months: input.replacementIntervalMonths ?? null };
+}
+
 export const dosingSchema = z.object({
   requestId,
   clientTimestamp: z.iso.datetime({ offset: true }).optional(),
@@ -63,9 +78,11 @@ export const dosingSchema = z.object({
   // A key that is present sets the pool's own value (null = back to the chemical's); a key that is absent leaves it as it was.
   schedule: z
     .object({
-      replacementIntervalDays: z.number().int().min(1, "A csereidő legalább 1 nap.").max(MAX_INTERVAL_DAYS, "A csereidő legfeljebb tíz év.").nullable().optional(),
+      replacementIntervalDays: intervalDaysField.nullable().optional(),
+      replacementIntervalMonths: intervalMonthsField.nullable().optional(),
       noticeDays: z.number().int().min(0, "Az előre-jelzés napjai nem lehetnek negatívak.").max(MAX_NOTICE_DAYS, "Az előre-jelzés legfeljebb 365 nap.").nullable().optional(),
     })
+    .refine((v) => v.replacementIntervalDays == null || v.replacementIntervalMonths == null, NOT_BOTH_UNITS)
     .optional(),
 });
 
@@ -160,19 +177,21 @@ export async function saveDosing(actor: Actor, raw: z.input<typeof dosingSchema>
  * is present sets the pool's value, null takes it back to the chemical's; an absent key is left. Returns the audit's field changes
  * (empty when nothing changed). The row is never deleted: both columns null means "the chemical's values count".
  */
-async function savePoolSchedule(tx: Tx, actor: Actor, chemicalId: string, poolId: string, wanted: { replacementIntervalDays?: number | null; noticeDays?: number | null }, serverNow: Date) {
+async function savePoolSchedule(tx: Tx, actor: Actor, chemicalId: string, poolId: string, wanted: IntervalKeys & { noticeDays?: number | null }, serverNow: Date) {
   const cur = await tx.chemicalPoolSchedule.findUnique({ where: { chemicalId_poolId: { chemicalId, poolId } } });
-  const before = { poolIntervalDays: cur?.replacementIntervalDays ?? null, poolNoticeDays: cur?.noticeDays ?? null };
+  const before = { poolIntervalDays: cur?.replacementIntervalDays ?? null, poolIntervalMonths: cur?.replacementIntervalMonths ?? null, poolNoticeDays: cur?.noticeDays ?? null };
+  const interval = intervalChange(wanted);
   const after = {
-    poolIntervalDays: wanted.replacementIntervalDays === undefined ? before.poolIntervalDays : wanted.replacementIntervalDays,
+    poolIntervalDays: interval ? interval.days : before.poolIntervalDays,
+    poolIntervalMonths: interval ? interval.months : before.poolIntervalMonths,
     poolNoticeDays: wanted.noticeDays === undefined ? before.poolNoticeDays : wanted.noticeDays,
   };
   const changes = diffFields(before, after);
   if (Object.keys(changes).length === 0) return {};
   await tx.chemicalPoolSchedule.upsert({
     where: { chemicalId_poolId: { chemicalId, poolId } },
-    create: { chemicalId, poolId, replacementIntervalDays: after.poolIntervalDays, noticeDays: after.poolNoticeDays, updatedById: actor.id, updatedAt: serverNow },
-    update: { replacementIntervalDays: after.poolIntervalDays, noticeDays: after.poolNoticeDays, updatedById: actor.id, updatedAt: serverNow },
+    create: { chemicalId, poolId, replacementIntervalDays: after.poolIntervalDays, replacementIntervalMonths: after.poolIntervalMonths, noticeDays: after.poolNoticeDays, updatedById: actor.id, updatedAt: serverNow },
+    update: { replacementIntervalDays: after.poolIntervalDays, replacementIntervalMonths: after.poolIntervalMonths, noticeDays: after.poolNoticeDays, updatedById: actor.id, updatedAt: serverNow },
   });
   return changes;
 }
@@ -303,10 +322,11 @@ export const chemicalSchema = z.object({
   requestId,
   name: safeText(80),
   stockUnitId: z.uuid(),
-  // card 0f0e17d8: a timed chemical (carbon, a nitrate-binding pad), both optional
-  replacementIntervalDays: z.number().int().min(1, "A csereidő legalább 1 nap.").max(MAX_INTERVAL_DAYS, "A csereidő legfeljebb tíz év.").optional(),
+  // card 0f0e17d8: a timed chemical (carbon, a nitrate-binding pad), all optional; the interval in days OR in calendar months
+  replacementIntervalDays: intervalDaysField.optional(),
+  replacementIntervalMonths: intervalMonthsField.optional(),
   noticeDays: z.number().int().min(0, "Az előre-jelzés napjai nem lehetnek negatívak.").max(MAX_NOTICE_DAYS, "Az előre-jelzés legfeljebb 365 nap.").optional(),
-});
+}).refine((v) => v.replacementIntervalDays === undefined || v.replacementIntervalMonths === undefined, NOT_BOTH_UNITS);
 
 /** A new chemical with its stock unit (JAV-09); admin. */
 export async function createChemical(actor: Actor, raw: z.input<typeof chemicalSchema>, serverNow = new Date()) {
@@ -325,6 +345,7 @@ export async function createChemical(actor: Actor, raw: z.input<typeof chemicalS
         stockUnitId: unit.id,
         names: { create: { name: input.name, validFrom: FIRST_NAME_FROM } },
         ...(input.replacementIntervalDays !== undefined ? { replacementIntervalDays: input.replacementIntervalDays } : {}),
+        ...(input.replacementIntervalMonths !== undefined ? { replacementIntervalMonths: input.replacementIntervalMonths } : {}),
         ...(input.noticeDays !== undefined ? { noticeDays: input.noticeDays } : {}),
       },
     });
@@ -337,6 +358,7 @@ export async function createChemical(actor: Actor, raw: z.input<typeof chemicalS
         name: { before: null, after: input.name },
         stockUnit: { before: null, after: unit.symbol },
         ...(input.replacementIntervalDays !== undefined ? { replacementIntervalDays: { before: null, after: input.replacementIntervalDays } } : {}),
+        ...(input.replacementIntervalMonths !== undefined ? { replacementIntervalMonths: { before: null, after: input.replacementIntervalMonths } } : {}),
         ...(input.noticeDays !== undefined ? { noticeDays: { before: null, after: input.noticeDays } } : {}),
       },
       requestId: input.requestId,
@@ -352,11 +374,12 @@ export const updateChemicalSchema = z.object({
   active: z.boolean().optional(),
   // only on a chemical nothing was recorded with: a dosing or a stock line is read in its unit
   stockUnitId: z.uuid().optional(),
-  // card 0f0e17d8: the replacement interval (null = not timed any more) and the notice days of a timed chemical
-  replacementIntervalDays: z.number().int().min(1, "A csereidő legalább 1 nap.").max(MAX_INTERVAL_DAYS, "A csereidő legfeljebb tíz év.").nullable().optional(),
+  // card 0f0e17d8: the replacement interval (days or months; both null = not timed any more) and the notice days of a timed chemical
+  replacementIntervalDays: intervalDaysField.nullable().optional(),
+  replacementIntervalMonths: intervalMonthsField.nullable().optional(),
   noticeDays: z.number().int().min(0, "Az előre-jelzés napjai nem lehetnek negatívak.").max(MAX_NOTICE_DAYS, "Az előre-jelzés legfeljebb 365 nap.").optional(),
   reason: reason.optional(),
-});
+}).refine((v) => v.replacementIntervalDays == null || v.replacementIntervalMonths == null, NOT_BOTH_UNITS);
 
 /**
  * A chemical of the list changed (Lili 2026-10-28 16:06 UTC, caparium-vegyszer-inaktival), the feeds' way (feeds.ts
@@ -374,8 +397,8 @@ export async function updateChemical(actor: Actor, id: string, raw: z.input<type
     await tx.$queryRaw`SELECT "id" FROM "chemical" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
     const c = await tx.chemical.findUnique({ where: { id }, include: { stockUnit: true } });
     if (!c) throw new AppError(404, "NOT_FOUND", "A vegyszer nem található.");
-    const before: Record<string, unknown> = { active: c.active, replacementIntervalDays: c.replacementIntervalDays, noticeDays: c.noticeDays };
-    const after: Record<string, unknown> = { active: c.active, replacementIntervalDays: c.replacementIntervalDays, noticeDays: c.noticeDays };
+    const before: Record<string, unknown> = { active: c.active, replacementIntervalDays: c.replacementIntervalDays, replacementIntervalMonths: c.replacementIntervalMonths, noticeDays: c.noticeDays };
+    const after: Record<string, unknown> = { active: c.active, replacementIntervalDays: c.replacementIntervalDays, replacementIntervalMonths: c.replacementIntervalMonths, noticeDays: c.noticeDays };
     if (input.name) {
       const cur = await tx.chemicalName.findFirst({ where: { chemicalId: id, ...validAt(serverNow) } });
       const taken = await tx.chemicalName.findMany({ where: { validTo: null, chemicalId: { not: id } } });
@@ -402,10 +425,14 @@ export async function updateChemical(actor: Actor, id: string, raw: z.input<type
       after.active = input.active;
     }
     // the timed values (card 0f0e17d8): a chemical's own interval and notice; a pool's override stays as it is
-    const timed: { replacementIntervalDays?: number | null; noticeDays?: number } = {};
-    if (input.replacementIntervalDays !== undefined && input.replacementIntervalDays !== c.replacementIntervalDays) {
-      timed.replacementIntervalDays = input.replacementIntervalDays;
-      after.replacementIntervalDays = input.replacementIntervalDays;
+    const timed: { replacementIntervalDays?: number | null; replacementIntervalMonths?: number | null; noticeDays?: number } = {};
+    const interval = intervalChange(input);
+    if (interval && (interval.days !== c.replacementIntervalDays || interval.months !== c.replacementIntervalMonths)) {
+      // the pair is written as a whole: days or months, never both (the database refuses a row that has both)
+      timed.replacementIntervalDays = interval.days;
+      timed.replacementIntervalMonths = interval.months;
+      after.replacementIntervalDays = interval.days;
+      after.replacementIntervalMonths = interval.months;
     }
     if (input.noticeDays !== undefined && input.noticeDays !== c.noticeDays) {
       timed.noticeDays = input.noticeDays;
@@ -480,6 +507,7 @@ export async function stockLevels(now = new Date()) {
         active: c.active,
         /** card 0f0e17d8: the chemical's own timed values (null interval = not timed) */
         replacementIntervalDays: c.replacementIntervalDays,
+        replacementIntervalMonths: c.replacementIntervalMonths,
         noticeDays: c.noticeDays,
         /** dosings and stock lines recorded with it: the stock unit changes only at zero */
         uses: c._count.dosings + c._count.movements,

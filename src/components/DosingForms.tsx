@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { DEFAULT_NOTICE_DAYS, intervalParts, intervalToDays } from "@/lib/dose-schedule";
+import { DEFAULT_NOTICE_DAYS, intervalFromInput, intervalPartsOf, type IntervalUnit } from "@/lib/dose-schedule";
 import { MEASUREMENT_DEADLINE } from "@/lib/notices-constants";
 import { buildTodo, hiddenByKind, type LowStock } from "@/lib/todo-list";
 import { formatDay } from "@/lib/time";
@@ -17,8 +17,8 @@ type Opt = { id: string; name: string };
 export type ChemicalOpt = { id: string; name: string; units: { id: string; symbol: string }[] };
 /** card 0f0e17d8: the chemicals' own timed values, and the pools' overrides keyed "chemicalId|poolId" (null = the chemical's counts) */
 export type ScheduleValues = {
-  own: Record<string, { replacementIntervalDays: number | null; noticeDays: number }>;
-  pool: Record<string, { replacementIntervalDays: number | null; noticeDays: number | null; notInUse: boolean }>;
+  own: Record<string, { replacementIntervalDays: number | null; replacementIntervalMonths: number | null; noticeDays: number }>;
+  pool: Record<string, { replacementIntervalDays: number | null; replacementIntervalMonths: number | null; noticeDays: number | null; notInUse: boolean }>;
 };
 export type DosingInitial = { poolId: string; chemicalId: string; quantity: string; unitId: string };
 
@@ -253,12 +253,12 @@ export function DueDosings({ items, canRecord, title, stock = [], missedPools = 
   );
 }
 
-/** One timed value as the form holds it: the number as typed and its unit (a chemical's interval is days or weeks). */
-type TimedEdit = { key: string; interval: string; unit: "day" | "week"; notice: string };
+/** One timed value as the form holds it: the number as typed and its unit (a chemical's interval is days, weeks or calendar months). */
+type TimedEdit = { key: string; interval: string; unit: IntervalUnit; notice: string };
 
 /** The fields a pair starts with: its pool override where there is one, else empty (the chemical's value shows as the placeholder). */
 function fromOverride(key: string, own: ScheduleValues["pool"][string] | undefined): TimedEdit {
-  const parts = own?.replacementIntervalDays != null ? intervalParts(own.replacementIntervalDays) : null;
+  const parts = own ? intervalPartsOf(own) : null;
   return { key, interval: parts ? String(parts.value) : "", unit: parts?.unit ?? "week", notice: own?.noticeDays != null ? String(own.noticeDays) : "" };
 }
 
@@ -279,15 +279,21 @@ export function DosingForm({ pools, chemicals, schedules, initial }: { pools: Op
   const [edit, setEdit] = useState<TimedEdit | null>(null);
   const [localErr, setLocalErr] = useState<string | null>(null);
   const timed = edit && edit.key === pairKey ? edit : fromOverride(pairKey, stored);
-  const chemParts = own?.replacementIntervalDays != null ? intervalParts(own.replacementIntervalDays) : null;
+  const chemParts = own ? intervalPartsOf(own) : null;
   const setTimed = (patch: Partial<TimedEdit>) => setEdit({ ...timed, ...patch });
   /** The `schedule` of the request: only what differs from the stored override (null = clear), or an error text for a bad entry. */
-  function schedulePayload(): { schedule?: { replacementIntervalDays?: number | null; noticeDays?: number | null } } | { error: string } {
-    const out: { replacementIntervalDays?: number | null; noticeDays?: number | null } = {};
+  function schedulePayload(): { schedule?: { replacementIntervalDays?: number | null; replacementIntervalMonths?: number | null; noticeDays?: number | null } } | { error: string } {
+    const out: { replacementIntervalDays?: number | null; replacementIntervalMonths?: number | null; noticeDays?: number | null } = {};
     const intervalText = timed.interval.trim().replace(",", ".");
-    const days = intervalText === "" ? null : intervalToDays(Number(intervalText), timed.unit);
-    if (intervalText !== "" && days === null) return { error: tr("A csereidő egész szám legyen (legfeljebb tíz év).") };
-    if (days !== (stored?.replacementIntervalDays ?? null)) out.replacementIntervalDays = days;
+    const asked = intervalText === "" ? null : intervalFromInput(Number(intervalText), timed.unit);
+    if (intervalText !== "" && asked === null) return { error: tr("A csereidő egész szám legyen (legfeljebb tíz év).") };
+    const days = asked?.replacementIntervalDays ?? null;
+    const months = asked?.replacementIntervalMonths ?? null;
+    // days and months go as a pair: the server writes the interval as a whole, so a switch from weeks to months clears the days
+    if (days !== (stored?.replacementIntervalDays ?? null) || months !== (stored?.replacementIntervalMonths ?? null)) {
+      out.replacementIntervalDays = days;
+      out.replacementIntervalMonths = months;
+    }
     const noticeText = timed.notice.trim();
     const notice = noticeText === "" ? null : Number(noticeText);
     if (notice !== null && (!Number.isInteger(notice) || notice < 0 || notice > 365)) return { error: tr("Az előre-jelzés 0 és 365 közötti egész nap legyen.") };
@@ -363,7 +369,7 @@ export function DosingForm({ pools, chemicals, schedules, initial }: { pools: Op
         )}
       </div>
       {schedules && (
-        <details className="toolbar" style={{ display: "block" }} open={Boolean(stored?.notInUse || stored?.replacementIntervalDays != null || stored?.noticeDays != null || own?.replacementIntervalDays != null)} data-testid="dosing-schedule">
+        <details className="toolbar" style={{ display: "block" }} open={Boolean(stored?.notInUse || stored?.replacementIntervalDays != null || stored?.replacementIntervalMonths != null || stored?.noticeDays != null || own?.replacementIntervalDays != null || own?.replacementIntervalMonths != null)} data-testid="dosing-schedule">
           <summary>{tr("Időzített csere (nem kötelező)")}</summary>
           <p className="hint">{tr("Szén, nitrátmegkötő lapocska: x hetente csere ugyanott. Ami itt üres, arra a szer saját értéke érvényes; amit itt megadsz, az csak erre a medencére és erre a szerre szól.")}</p>
           <div className="toolbar" data-testid="dosing-not-in-use">
@@ -397,9 +403,10 @@ export function DosingForm({ pools, chemicals, schedules, initial }: { pools: Op
                   onChange={(e) => setTimed({ interval: e.target.value })}
                   aria-label={tr("Csereidő ennél a medencénél")}
                 />
-                <select className="input" value={timed.unit} onChange={(e) => setTimed({ unit: e.target.value as "day" | "week" })} aria-label={tr("Csereidő egysége")}>
+                <select className="input" value={timed.unit} onChange={(e) => setTimed({ unit: e.target.value as IntervalUnit })} aria-label={tr("Csereidő egysége")}>
                   <option value="day">{tr("nap")}</option>
                   <option value="week">{tr("hét")}</option>
+                  <option value="month">{tr("hónap")}</option>
                 </select>
               </span>
             </label>
@@ -562,7 +569,7 @@ export function MovementForm({ chemicals }: { chemicals: ChemicalOpt[] }) {
   );
 }
 
-export type ChemicalRow = { id: string; name: string; unitId: string; active: boolean; uses: number; replacementIntervalDays?: number | null; noticeDays?: number };
+export type ChemicalRow = { id: string; name: string; unitId: string; active: boolean; uses: number; replacementIntervalDays?: number | null; replacementIntervalMonths?: number | null; noticeDays?: number };
 
 /** Lili 2026-10-28 16:06 UTC: an inactive chemical is not offered for a dosing or a stock line; its history stays. */
 export function ChemicalActive({ chem }: { chem: ChemicalRow }) {
@@ -595,9 +602,9 @@ export function ChemicalActive({ chem }: { chem: ChemicalRow }) {
  */
 export function ChemicalEdit({ chem, units }: { chem: ChemicalRow; units: Opt[] }) {
   const tr = useTr();
-  const startParts = chem.replacementIntervalDays != null ? intervalParts(chem.replacementIntervalDays) : null;
+  const startParts = intervalPartsOf({ replacementIntervalDays: chem.replacementIntervalDays ?? null, replacementIntervalMonths: chem.replacementIntervalMonths ?? null });
   // card 0f0e17d8: the timed values as the form holds them (a number and its unit; empty = not timed)
-  const start = { name: chem.name, unit: chem.unitId, interval: startParts ? String(startParts.value) : "", intervalUnit: (startParts?.unit ?? "week") as "day" | "week", notice: String(chem.noticeDays ?? DEFAULT_NOTICE_DAYS) };
+  const start = { name: chem.name, unit: chem.unitId, interval: startParts ? String(startParts.value) : "", intervalUnit: (startParts?.unit ?? "week") as IntervalUnit, notice: String(chem.noticeDays ?? DEFAULT_NOTICE_DAYS) };
   const [open, setOpen] = useState(false);
   const [f, setF] = useState(start);
   const [localErr, setLocalErr] = useState<string | null>(null);
@@ -634,9 +641,15 @@ export function ChemicalEdit({ chem, units }: { chem: ChemicalRow; units: Opt[] 
     if (unitChanged) body.stockUnitId = f.unit;
     setLocalErr(null);
     const intervalText = f.interval.trim().replace(",", ".");
-    const days = intervalText === "" ? null : intervalToDays(Number(intervalText), f.intervalUnit);
-    if (intervalText !== "" && days === null) return setLocalErr(tr("A csereidő egész szám legyen (legfeljebb tíz év)."));
-    if (days !== (chem.replacementIntervalDays ?? null)) body.replacementIntervalDays = days;
+    const asked = intervalText === "" ? null : intervalFromInput(Number(intervalText), f.intervalUnit);
+    if (intervalText !== "" && asked === null) return setLocalErr(tr("A csereidő egész szám legyen (legfeljebb tíz év)."));
+    const days = asked?.replacementIntervalDays ?? null;
+    const months = asked?.replacementIntervalMonths ?? null;
+    // the pair goes together: the server writes the interval as a whole (days or months, never both)
+    if (days !== (chem.replacementIntervalDays ?? null) || months !== (chem.replacementIntervalMonths ?? null)) {
+      body.replacementIntervalDays = days;
+      body.replacementIntervalMonths = months;
+    }
     const notice = Number(f.notice.trim());
     if (f.notice.trim() === "" || !Number.isInteger(notice) || notice < 0 || notice > 365) return setLocalErr(tr("Az előre-jelzés 0 és 365 közötti egész nap legyen."));
     if (notice !== (chem.noticeDays ?? DEFAULT_NOTICE_DAYS)) body.noticeDays = notice;
@@ -658,9 +671,10 @@ export function ChemicalEdit({ chem, units }: { chem: ChemicalRow; units: Opt[] 
         {tr("Csereidő")}
         <span style={{ display: "flex", gap: 6 }}>
           <input className="input" inputMode="numeric" style={{ width: 80 }} value={f.interval} placeholder="—" onChange={(e) => setF({ ...f, interval: e.target.value })} aria-label={tr("Csereidő (szer)")} />
-          <select className="input" value={f.intervalUnit} onChange={(e) => setF({ ...f, intervalUnit: e.target.value as "day" | "week" })} aria-label={tr("Csereidő egysége (szer)")}>
+          <select className="input" value={f.intervalUnit} onChange={(e) => setF({ ...f, intervalUnit: e.target.value as IntervalUnit })} aria-label={tr("Csereidő egysége (szer)")}>
             <option value="day">{tr("nap")}</option>
             <option value="week">{tr("hét")}</option>
+            <option value="month">{tr("hónap")}</option>
           </select>
         </span>
       </label>
@@ -690,7 +704,7 @@ export function NewChemical({ units }: { units: Opt[] }) {
   const [unit, setUnit] = useState(units[0]?.id ?? "");
   // card 0f0e17d8: optional timing of the new chemical
   const [interval, setInterval_] = useState("");
-  const [intervalUnit, setIntervalUnit] = useState<"day" | "week">("week");
+  const [intervalUnit, setIntervalUnit] = useState<IntervalUnit>("week");
   const [notice, setNotice] = useState("");
   const [localErr, setLocalErr] = useState<string | null>(null);
   const { msg, busy, run } = useSend();
@@ -699,12 +713,14 @@ export function NewChemical({ units }: { units: Opt[] }) {
     const body: Record<string, unknown> = {};
     const text = interval.trim().replace(",", ".");
     if (text !== "") {
-      const days = intervalToDays(Number(text), intervalUnit);
-      if (days === null) {
+      const asked = intervalFromInput(Number(text), intervalUnit);
+      if (asked === null) {
         setLocalErr(tr("A csereidő egész szám legyen (legfeljebb tíz év)."));
         return null;
       }
-      body.replacementIntervalDays = days;
+      // a new chemical has no old interval: only the one that is set goes (the server refuses a pair with both)
+      if (asked.replacementIntervalMonths !== null) body.replacementIntervalMonths = asked.replacementIntervalMonths;
+      else body.replacementIntervalDays = asked.replacementIntervalDays;
     }
     if (notice.trim() !== "") {
       const n = Number(notice.trim());
@@ -727,9 +743,10 @@ export function NewChemical({ units }: { units: Opt[] }) {
         ))}
       </select>
       <input className="input" inputMode="numeric" style={{ width: 80 }} value={interval} onChange={(e) => setInterval_(e.target.value)} placeholder={tr("csereidő")} aria-label={tr("Új vegyszer csereideje")} />
-      <select className="input" value={intervalUnit} onChange={(e) => setIntervalUnit(e.target.value as "day" | "week")} aria-label={tr("Új vegyszer csereidejének egysége")}>
+      <select className="input" value={intervalUnit} onChange={(e) => setIntervalUnit(e.target.value as IntervalUnit)} aria-label={tr("Új vegyszer csereidejének egysége")}>
         <option value="day">{tr("nap")}</option>
         <option value="week">{tr("hét")}</option>
+        <option value="month">{tr("hónap")}</option>
       </select>
       <input className="input" inputMode="numeric" style={{ width: 80 }} value={notice} onChange={(e) => setNotice(e.target.value)} placeholder={tr("előre-jelzés (nap)")} aria-label={tr("Új vegyszer előre-jelzése")} />
       {localErr && (
