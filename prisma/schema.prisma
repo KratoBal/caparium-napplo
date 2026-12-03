@@ -1369,6 +1369,11 @@ model Chemical {
   // home page starts the countdown (default 5). Both can be overridden for one pool (ChemicalPoolSchedule).
   replacementIntervalDays Int?
   noticeDays              Int             @default(5)
+  // Lili 2026-12-03 15:12-15:19 UTC (card a824641c): the day the chemical's stock begins, as someone SET it (the opening stock's own
+  // date, or an admin's correction). Every valid movement on or after it counts. null = not set: the start is computed as before
+  // (stockStartDay in stock-start.ts: the first recorded movement's day, or its recording day for a backfill), so no number changes
+  // until someone sets a date.
+  stockStartDay           DateTime?       @db.Date
   createdAt   DateTime        @default(now()) @db.Timestamptz(3)
   stockUnit   Unit            @relation(fields: [stockUnitId], references: [id])
   names       ChemicalName[]

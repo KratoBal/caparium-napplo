@@ -58,7 +58,7 @@ export default async function DosingPage({ searchParams }: { searchParams: Promi
   const poolOpts = pools.map((p) => ({ id: p.id, name: pickValid(p.names, now)?.displayName ?? p.code }));
   const chemOpts: ChemicalOpt[] = stock
     .filter((c) => c.active)
-    .map((c) => ({ id: c.id, name: c.name, units: units.filter((u) => u.dimension === c.dimension).map((u) => ({ id: u.id, symbol: u.symbol })) }));
+    .map((c) => ({ id: c.id, name: c.name, units: units.filter((u) => u.dimension === c.dimension).map((u) => ({ id: u.id, symbol: u.symbol })), stockStartDay: c.stockStartDay }));
   const canRecord = level === "RECORD" || level === "ADMIN";
   const isAdmin = level === "ADMIN";
   return (
@@ -172,7 +172,7 @@ export default async function DosingPage({ searchParams }: { searchParams: Promi
         <div className="table-scroll">
         <table className="log-table" data-testid="stock">
           <thead>
-            <tr><th>{tr("Szer")}</th><th>{tr("Készlet")}</th><th>{tr("Fogyás, 7 nap")}</th><th>{tr("Fogyás, 30 nap")}</th>{isAdmin && <th className="no-print" />}</tr>
+            <tr><th>{tr("Szer")}</th><th>{tr("Aktuális készlet")}</th><th>{tr("Fogyás, 7 nap")}</th><th>{tr("Fogyás, 30 nap")}</th>{isAdmin && <th className="no-print" />}</tr>
           </thead>
           <tbody>
             {stock.map((c) => (
@@ -184,6 +184,12 @@ export default async function DosingPage({ searchParams }: { searchParams: Promi
                       {c.replacementIntervalDays % 7 === 0
                         ? tr("{n} hetente cserélendő", { n: c.replacementIntervalDays / 7 })
                         : tr("{n} naponta cserélendő", { n: c.replacementIntervalDays })}
+                    </div>
+                  )}
+                  {/* Lili 2026-12-03 (card a824641c): where the stock begins, so the current figure can be read against it */}
+                  {c.stockStartDay && (
+                    <div className="hint" data-testid={`start-${c.id}`}>
+                      {tr("kezdőkészlet {date}: {qty} {unit}", { date: formatDay(c.stockStartDay), qty: num(c.openingStock), unit: c.unit })}
                     </div>
                   )}
                 </td>
