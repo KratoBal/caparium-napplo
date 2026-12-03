@@ -71,6 +71,18 @@ describe("the opening stock with its own date (Lili's case)", () => {
   });
 });
 
+describe("two dated openings of one chemical at once (barracuda on #295)", () => {
+  it("one is stored, the other is the 409 START_SET, not a deadlock's 500", async () => {
+    const chem = await newChem("Kezdodatum verseny szer");
+    const open = (day: string) => recordMovement(f.admin, { requestId: rid(), chemicalId: chem, quantity: "10", unitId: unit.l, startDay: day }, NOW);
+    const results = await Promise.allSettled([open("2033-03-01"), open("2033-03-02")]);
+    const refused = results.filter((r): r is PromiseRejectedResult => r.status === "rejected").map((r) => (r.reason instanceof AppError ? r.reason.code : String(r.reason)));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(refused).toEqual(["START_SET"]);
+    expect(await prisma.stockMovement.count({ where: { chemicalId: chem, status: "VALID" } })).toBe(1);
+  });
+});
+
 describe("a chemical only dosed so far (a timed pad) has no stock to show", () => {
   it("its dosings give a computed start but no tracked stock; its first intake may still be dated, and the dosings from that day count", async () => {
     const chem = await newChem("Kezdodatum csak adagolt szer");
