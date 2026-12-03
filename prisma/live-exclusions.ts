@@ -44,6 +44,7 @@ async function main(): Promise<number> {
     if (live) {
       admin = await db.user.findFirst({ where: { loginId: adminLogin!, active: true, role: "ADMIN" }, select: { id: true } });
       if (!admin) throw new ExclusionError(`Az --admin „${adminLogin}” nem aktív adminisztrátor: a napló sorát ő írja alá.`);
+      // a first look before the transaction, so a missing backup says so at once; the binding check is the one inside it
       const problem = await backupProblem(db, now);
       if (problem) throw new ExclusionError(problem);
     }
@@ -51,6 +52,12 @@ async function main(): Promise<number> {
     try {
       await db.$transaction(
         async (tx) => {
+          // THE BINDING BACKUP CHECK, in the transaction before any delete (barracuda on #298): a write between a check outside and
+          // the transaction's start would not show otherwise
+          if (live) {
+            const problem = await backupProblem(tx, now);
+            if (problem) throw new ExclusionError(problem);
+          }
           const resolved = await resolveExclusions(tx, list);
           if (admin && resolved.users.some((u) => u.id === admin!.id)) throw new ExclusionError("Az aláíró adminisztrátor maga is a kikapcsolandók között van.");
           const report = await applyExclusions(tx, resolved, now);

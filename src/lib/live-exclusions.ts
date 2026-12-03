@@ -179,8 +179,20 @@ export async function applyExclusions(tx: Prisma.TransactionClient, r: Resolved,
       ),
     },
     {
+      what: "megmaradó állat részvétele törölt takarmány vagy csoport etetési tételén",
+      rows: await count(
+        Prisma.sql`SELECT count(*) AS n FROM "feeding_participant" WHERE "itemId" IN (SELECT "id" FROM "feeding_item" WHERE "animalId" = ANY(${A}::uuid[]) OR "feedId" = ANY(${F}::uuid[]) OR "groupId" = ANY(${G}::uuid[])) AND NOT ("animalId" = ANY(${A}::uuid[]))`,
+      ),
+    },
+    {
       what: "megmaradó szer adagolása törölt medencében",
       rows: await count(Prisma.sql`SELECT count(*) AS n FROM "dosing" WHERE "poolId" = ANY(${P}::uuid[]) AND NOT ("chemicalId" = ANY(${C}::uuid[]))`),
+    },
+    {
+      what: "megmaradó szer készletmozgása törölt medence adagolásával (a szer aktuális készlete ennyi tétellel NŐ, mert a felhasználás eltűnik)",
+      rows: await count(
+        Prisma.sql`SELECT count(*) AS n FROM "stock_movement" WHERE "dosingId" IN (SELECT "id" FROM "dosing" WHERE "poolId" = ANY(${P}::uuid[])) AND NOT ("chemicalId" = ANY(${C}::uuid[]))`,
+      ),
     },
     {
       what: "export-fájl, ami törölt medencét nevez (a fájl és a tartalma marad)",

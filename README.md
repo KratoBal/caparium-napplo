@@ -123,7 +123,8 @@ docker compose exec -T db caparium-backup
 docker compose exec -T app node dist/live-exclusions.cjs --eles --admin <admin login> < kizaro-lista.json
 ```
 
-An unknown or ambiguous name stops the run. A live run that would also remove rows of things that stay (another animal's placement in
+Run the trial too while no one works in the app: it runs the very deletes before rolling them back, so for its minutes a save on
+the touched pools or animals waits. An unknown or ambiguous name stops the run. A live run that would also remove rows of things that stay (another animal's placement in
 a removed pool ...) needs `--kereszt-ok` on top, after the trial's report of that part was approved.
 
 ## Temporary settings (not final business rules)

@@ -76,6 +76,13 @@ beforeAll(async () => {
   };
   arrays.dayBoth = await day("2030-01-01", [arrays.plankton, arrays.tintahal]);
   arrays.dayOnly = await day("2030-01-02", [arrays.plankton]);
+  // a feeding of the group that goes (Teszt csoport), the animal that stays among its participants (barracuda on #298, point c)
+  const groupId = (await db.animalGroupName.findFirstOrThrow({ where: { name: "Teszt csoport" } })).groupId;
+  const by = (await db.user.findUniqueOrThrow({ where: { loginId: "teszt.admin" } })).id;
+  const item = await db.feedingItem.create({
+    data: { feedingDayId: arrays.dayBoth, groupId, feedId: arrays.tintahal, requestId: "kizaras-csoport-etetes", createdById: by, updatedById: by },
+  });
+  await db.feedingParticipant.create({ data: { itemId: item.id, animalId: made.animal } });
 }, 300_000);
 
 afterAll(async () => {
@@ -106,6 +113,8 @@ describe("the live transfer's exclusion run", () => {
     expect(r.out).toMatch(/  dosing: 1\n/);
     expect(r.out).toMatch(/  animal: 4\n/);
     expect(r.out).toContain("megmaradó állat elhelyezése törölt medencében: 1");
+    expect(r.out).toContain("megmaradó állat részvétele törölt takarmány vagy csoport etetési tételén: 1");
+    expect(r.out).toMatch(/megmaradó szer készletmozgása törölt medence adagolásával \(.*\): 1\n/);
     expect(r.out).toContain("Tömbökből kivett azonosítók: group_parameter.poolIds 1 sorban, feeding_day.feedIds 1 sorban");
     expect(r.out).toMatch(/csak törölt medence volt benne, változatlan\) 1 sorban, .*csak törölt takarmány volt benne, változatlan\) 1 sorban/);
     expect(await snapshot()).toEqual(before);
@@ -164,6 +173,7 @@ describe("the live transfer's exclusion run", () => {
     expect(await db.species.count({ where: { id: made.species } })).toBe(1);
     expect(await db.animal.count({ where: { id: made.animal } })).toBe(1);
     expect(await db.placement.count({ where: { animalId: made.animal } })).toBe(0);
+    expect(await db.feedingParticipant.count({ where: { animalId: made.animal } })).toBe(0);
     expect(await db.dosing.count()).toBe(keptDosings);
     expect(await db.feedName.count({ where: { name: "Teszt tintahal" } })).toBe(1);
     // the arrays: the removed id out where another stays; an array of only the removed one left as it was (empty would mean "all")
