@@ -2,6 +2,7 @@
 // from today; the weekly table gets the column, a field in the chosen pool, a dash in the others. Each project its own name; the
 // weekly table (no other spec after this one fills every weekly field).
 import { expect, test, type Page } from "@playwright/test";
+import { gotoAfterSave } from "../support/goto-after-save";
 import { openAllSettings } from "../support/settings-folds";
 
 const PASSWORD = process.env.SEED_TEST_PASSWORD ?? "";
@@ -44,7 +45,7 @@ test("a new measurement in one pool of the weekly table: a column, a field there
   await add.click();
   await expect(form.getByRole("status")).toHaveText("Mérésfajta felvéve.");
 
-  await page.goto("/heti");
+  await gotoAfterSave(page, "/heti");
   await page.getByRole("button", { name: "Karantén", exact: true }).click();
   const cell = page.getByTestId(`cell-Karantén-${name}`);
   await expect(cell, "a field in the chosen pool").toBeVisible();

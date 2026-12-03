@@ -3,6 +3,7 @@
 // no sideways scroll. Tablet and desktop keep the table with its columns. Nothing is saved: the test only picks a state, so the day stays as the setup
 // made it. A past day of its own per project (an admin may edit one), so no other test shares it.
 import { expect, test, type Page } from "@playwright/test";
+import { gotoAfterSave } from "../support/goto-after-save";
 
 const PASSWORD = process.env.SEED_TEST_PASSWORD ?? "";
 
@@ -38,7 +39,7 @@ async function openEatingPage(page: Page, day: string) {
     // the tick saves on its own: let the request finish before the page is left
     await page.waitForLoadState("networkidle");
   }
-  await page.goto(`/evesi-naplo?nap=${day}`);
+  await gotoAfterSave(page, `/evesi-naplo?nap=${day}`);
   await expect(page.getByTestId("eating-table")).toBeAttached();
 }
 
