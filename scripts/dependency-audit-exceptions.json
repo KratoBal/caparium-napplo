@@ -1,0 +1,18 @@
+[
+  {
+    "id": "B32-E4",
+    "advisory": "GHSA-ggr8-5vv4-36mx",
+    "package": "deepmerge-ts",
+    "versions": ["7.1.5"],
+    "reason": "prisma chain (@prisma/config > deepmerge-ts); the fix needs a prisma major step, not before go-live. Accepted by acrobot (67012, 2026-12-06). The version is matched: the audit script reads it from package-lock.json",
+    "remeasure": "at the next prisma bump"
+  },
+  {
+    "id": "B32-E4",
+    "advisory": "GHSA-7589-6fvf-x4pw",
+    "package": "effect",
+    "versions": ["3.21.0"],
+    "reason": "prisma chain (@prisma/config > effect); the fix needs a prisma major step, not before go-live. Accepted by acrobot (67012, 2026-12-06). The version is matched: the audit script reads it from package-lock.json",
+    "remeasure": "at the next prisma bump"
+  }
+]
