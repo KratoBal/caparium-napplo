@@ -111,8 +111,8 @@ describe("dependency-audit (B32, caparium)", () => {
       assert.equal(run(["--tool", "pnpm", "--strict", "--input", HIGH, "--exceptions", file(bad)]).code, 2);
   });
 
-  it("this repo's exceptions file loads (every entry complete; empty today)", () => {
+  it("this repo's exceptions file loads (every entry complete)", () => {
     const list = loadExceptions(readFileSync(join(here, "dependency-audit-exceptions.json"), "utf8"));
-    assert.ok(Array.isArray(list));
+    assert.ok(list.length > 0);
   });
 });
