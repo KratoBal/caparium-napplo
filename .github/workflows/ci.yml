@@ -28,6 +28,23 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - run: node scripts/secret-scan.mjs
 
+  # Security Baseline B32: the npm lockfile's known vulnerabilities (the script is the same file
+  # as acropora-os's and acropora-commerce's). STRICT: a high or critical finding fails the job
+  # unless it is an accepted exception, listed in scripts/dependency-audit-exceptions.json (the
+  # prisma chain, B32-E4, until the next prisma bump); an exception no finding matches is named
+  # as stale. An audit it cannot read is exit 2, never a clean result. Green on main f80de50
+  # with the list (2026-12-06 15:2x).
+  dependency-audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: node --test scripts/dependency-audit.test.mjs
+      - run: node scripts/dependency-audit.mjs --tool npm --label caparium --strict --exceptions scripts/dependency-audit-exceptions.json
+
   check:
     name: Typecheck and unit tests
     runs-on: ubuntu-latest
