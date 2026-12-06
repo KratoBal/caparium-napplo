@@ -92,6 +92,36 @@ describe("dependency-audit (B32, caparium)", () => {
       assert.equal(run(["--tool", "pnpm", "--strict", "--input", HIGH, "--exceptions", file([exception(over)])]).code, 1);
   });
 
+  it("every version of the finding must be named, and a versionless finding never matches a versioned exception", () => {
+    // barracuda, acropora-os #3245: one advisory lists every affected version
+    const two = file({
+      advisories: {
+        1: {
+          module_name: "dompurify",
+          severity: "high",
+          title: "DOMPurify SAFE_FOR_TEMPLATES bypass",
+          patched_versions: ">=3.5.0",
+          github_advisory_id: "GHSA-hrxw-jjj6-2g2j",
+          findings: [
+            { version: "3.4.17", paths: ["apps__backend>dompurify"] },
+            { version: "3.4.10", paths: ["apps__storefront>dompurify"] },
+          ],
+        },
+      },
+      metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 0 } },
+    });
+    assert.equal(run(["--tool", "pnpm", "--strict", "--input", two, "--exceptions", file([exception()])]).code, 1);
+    assert.equal(
+      run(["--tool", "pnpm", "--strict", "--input", two, "--exceptions", file([exception({ versions: ["3.4.17", "3.4.10"] })])]).code,
+      0,
+    );
+    const versionless = file({
+      advisories: { 1: { ...JSON.parse(readFileSync(HIGH, "utf8")).advisories[1], findings: [] } },
+      metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 0 } },
+    });
+    assert.equal(run(["--tool", "pnpm", "--strict", "--input", versionless, "--exceptions", file([exception()])]).code, 1);
+  });
+
   it("a stale exception is named and does not fail", () => {
     const r = run([
       "--tool",
